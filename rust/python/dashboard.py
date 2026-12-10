@@ -38,10 +38,10 @@ class Receiver(QtCore.QThread):
         else:self.commands.put_nowait((command,value))
     def stop(self):
         self.stop_flag.set()
-        with self.guard:
-            if self.sock:
-                try:self.sock.shutdown(socket.SHUT_RDWR)
-                except OSError:pass
+        with self.guard:sock=self.sock
+        if sock:
+            try:sock.shutdown(socket.SHUT_RDWR)
+            except OSError:pass
     def run(self):
         from acquisition_pipeline import Pipeline
         self.pipeline=Pipeline(self);self.pipeline.start()

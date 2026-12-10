@@ -128,16 +128,23 @@ class EventCapture:
         self.last_sine=info.next_sample
     def finish(self,state,reason=""):
         if self.state in ("COMPLETE","INCOMPLETE","CANCELLED","FAULT"):return
-        self.state=state;self.reason=reason
-        if self.file:
+        try:
+            if self.file:
+                try:
+                    if self.tdms is not None:self.tdms.close()
+                    if state!="FAULT":self.flush_data()
+                finally:self.file.close();self.file=None
+            self.state=state;self.reason=reason
+            if self.path:self.checkpoint()
+        except Exception as exc:
+            self.state="FAULT";self.reason=str(exc)
+            # Preserve the old manifest if checkpoint replacement fails.
             try:
-                if self.tdms is not None:self.tdms.close()
-                if state!="FAULT":self.flush_data()
-            except OSError as exc:self.state="FAULT";self.reason=str(exc)
-            finally:self.file.close();self.file=None
-        if self.path:self.checkpoint()
+                if self.path:self.checkpoint()
+            except Exception:pass
+            raise
     def cancel(self,reason="Stopped before target sample count"):
         self.finish("CANCELLED" if self.state=="ARMED" else "INCOMPLETE",reason)
     def fail(self,reason):
         self.finish("FAULT",str(reason))
-    def status(self):return self.state,self.count,self.target,str(self.path or self.reason)
+    def status(self):return self.state,self.committed_count if self.storage=="TDMS engineering" else self.count,self.target,str(self.path or self.reason)

@@ -105,15 +105,16 @@ class Pipeline:
         finally:
             if o.capture and o.capture.state in ("ARMED","CAPTURING"):
                 try:o.capture.cancel(self.failure or "Source stopped or disconnected")
-                except OSError as exc:self.failure=str(exc)
+                except Exception as exc:self.failure=str(exc)
                 o.capture_status=o.capture.status()
             if o.capture_status[0]=="ARMING":o.capture_status=("FAULT",0,0,"Source stopped before arming")
             self.writer_done.set()
             if self.failure:
-                with o.guard:
-                    if o.sock:
-                        try:o.sock.shutdown(socket.SHUT_RDWR)
-                        except OSError:pass
+                with o.guard:sock=o.sock
+                if sock:
+                    try:sock.shutdown(socket.SHUT_RDWR)
+                    except OSError:pass
     def join(self):
-        self.network.join(15);self.writer.join(15)
-        if self.network.is_alive() or self.writer.is_alive():raise RuntimeError("Acquisition threads did not terminate")
+        # Never report stopped while a disk writer is still active.
+        while self.network.is_alive() or self.writer.is_alive():
+            self.network.join(.25);self.writer.join(.25)

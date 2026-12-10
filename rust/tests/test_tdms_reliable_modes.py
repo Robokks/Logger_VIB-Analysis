@@ -47,6 +47,14 @@ class Recording(unittest.TestCase):
             env=dict(os.environ);env["PYTHONPATH"]=str(pathlib.Path(__file__).resolve().parents[1]/"python")
             self.assertEqual(subprocess.run([sys.executable,"-c",script,tmp],env=env,timeout=20).returncode,9)
             r=Run(next(pathlib.Path(tmp).glob("capture_*")));self.assertEqual(r.count,100);np.testing.assert_array_equal(r.extract("CH002")[1],np.arange(100,200));del r
+    def test_final_checkpoint_failure_not_complete(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            e=EventCapture(defaults(),2,1000,tmp,.1,"Manual",0,0,storage="TDMS engineering",durable=True)
+            x=np.arange(100,dtype=np.float32).reshape(2,50)
+            e.feed(Frame(1,0,0,NO_TRIGGER,1000.,0,x),x,True)
+            with patch.object(e,"checkpoint",side_effect=OSError("Simulated checkpoint failure")):
+                with self.assertRaisesRegex(OSError,"checkpoint"):e.feed(Frame(1,1,50,NO_TRIGGER,1000.,0,x),x)
+            self.assertEqual(e.state,"FAULT");run=Run(e.path);self.assertEqual(run.count,50);self.assertNotEqual(run.state,"COMPLETE");run.close()
     def test_crc_and_sequence_fail_loudly(self):
         f=Frame(1,0,0,NO_TRIGGER,1000.,0,np.ones((2,4),np.float32));h,p=encode(f)
         a,b=socket.socketpair()
@@ -55,6 +63,34 @@ class Recording(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"CRC"):receive(b)
         c=Continuity();c.check(f)
         with self.assertRaisesRegex(ValueError,"discontinuity"):c.check(Frame(1,2,8,NO_TRIGGER,1000.,0,f.data))
+    def test_tcp_gap_stops_with_committed_prefix(self):
+        from reliable_tcp import HELLO,ACK,unpack
+        for crc_bad in (False,True):
+            with self.subTest(crc=crc_bad),tempfile.TemporaryDirectory() as tmp,socket.socket() as listener:
+                listener.bind(("127.0.0.1",0));listener.listen(1);listener.settimeout(5);errors=[];acks=[]
+                x=np.arange(20,dtype=np.float32).reshape(2,10)
+                def sender():
+                    try:
+                        with listener.accept()[0] as client:
+                            client.settimeout(5)
+                            self.assertEqual(unpack(client,HELLO,b"VHR1"),(0,0,0))
+                            h,p=encode(Frame(7,0,0,NO_TRIGGER,1000.,0,x));client.sendall(h);client.sendall(p)
+                            acks.append(unpack(client,ACK,b"VAK1"))
+                            h,p=encode(Frame(7,1 if crc_bad else 2,10 if crc_bad else 20,NO_TRIGGER,1000.,0,x))
+                            client.sendall(h);payload=bytearray(p)
+                            if crc_bad:payload[-1]^=1
+                            client.sendall(payload)
+                            try:self.assertEqual(client.recv(28),b"","Faulty frame must never be ACKed")
+                            except ConnectionResetError:pass
+                    except Exception as exc:errors.append(exc)
+                thread=threading.Thread(target=sender,daemon=True);thread.start()
+                rx=Receiver("127.0.0.1",listener.getsockname()[1],200,0,1,1,0,settings={"reliable":True})
+                try:
+                    rx.capture_command("arm",dict(rows=defaults(),folder=tmp,seconds=.1,mode="Manual",channel=0,threshold=0,storage="TDMS engineering"));rx.capture_command("fire");rx.start()
+                    self.assertTrue(rx.wait(15000));thread.join(8);self.assertFalse(thread.is_alive());self.assertFalse(errors,errors);self.assertEqual(acks,[(7,1,10)])
+                    self.assertIn("CRC" if crc_bad else "sample index",rx.pipeline.failure)
+                    run=Run(rx.capture_status[3]);self.assertEqual(run.state,"INCOMPLETE");self.assertEqual(run.count,10);np.testing.assert_array_equal(run.extract("CH001")[1],x[0]);run.close()
+                finally:rx.stop();rx.wait(15000)
     def test_slow_disk_slow_dsp_reconnect_every_sample(self):
         from tdms_recording import TdmsSegments
         from vibration import MultiEngine
