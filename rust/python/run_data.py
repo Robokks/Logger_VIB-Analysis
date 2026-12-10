@@ -6,10 +6,21 @@ from acquisition_part1 import load
 class Run:
     def __init__(self,path):
         self.path=pathlib.Path(path).resolve()
+        if self.path.suffix.lower()==".tdms":self.path=self.path.parent
         self.meta=json.loads((self.path/"event.json").read_text(encoding="utf-8"))
-        if self.meta.get("format")!="VIB-raw-1":raise ValueError("Unsupported recording")
+        if self.meta.get("format") not in ("VIB-raw-1","VIB-tdms-1"):raise ValueError("Unsupported recording")
+        self.tdms=self.meta["format"]=="VIB-tdms-1"
         self.fs=float(self.meta["sample_rate_hz"]);self.ids=self.meta["channel_ids"];self.rows={r[0]:r for r in load(self.path/"channels.csv")}
         if not 1<=len(self.ids)<=160 or len(set(self.ids))!=len(self.ids) or any(i not in self.rows for i in self.ids) or not np.isfinite(self.fs) or self.fs<=0:raise ValueError("Invalid capture metadata")
+        if self.tdms:
+            from nptdms import TdmsFile
+            p=self.path/"waveform.tdms";self.state=self.meta["state"];self.checkpoint_count=int(self.meta["samples_per_channel"]);self.trailing=max(0,p.stat().st_size-int(self.meta["committed_bytes"]));self.uncheckpointed=0
+            with TdmsFile.open(p) as f:
+                lengths=[len(f["Waveforms"][ch]) for ch in self.ids]
+            self.count=min([self.checkpoint_count,*lengths]);self.data=None
+            if self.count<1:raise ValueError("No committed TDMS samples")
+            if self.state=="COMPLETE" and (any(n!=self.count for n in lengths) or self.count!=self.checkpoint_count or self.trailing):raise ValueError("Complete TDMS size mismatch")
+            return
         p=self.path/"voltage.f32";size=p.stat().st_size;stride=4*len(self.ids)
         self.count=size//stride;self.trailing=size%stride
         self.state=self.meta["state"];self.checkpoint_count=int(self.meta["samples_per_channel"]);self.uncheckpointed=max(0,self.count-self.checkpoint_count)
@@ -18,6 +29,11 @@ class Run:
         self.data=np.memmap(p,dtype="<f4",mode="r",shape=(self.count,len(self.ids)))
     def extract(self,channel,start=0,count=102400,engineering=True):
         if channel not in self.ids or start<0 or count<1 or count>2_000_000 or start>=self.count:raise ValueError("Invalid channel or range (max 2M samples per selection)")
+        if self.tdms:
+            if not engineering:raise ValueError("TDMS contains engineering units only")
+            from nptdms import TdmsFile
+            with TdmsFile.open(self.path/"waveform.tdms") as f:y=np.asarray(f["Waveforms"][channel][start:min(self.count,start+count)],dtype=np.float64)
+            return np.arange(start,start+len(y))/self.fs,y
         y=np.array(self.data[start:min(self.count,start+count),self.ids.index(channel)],dtype=np.float64)
         r=self.rows[channel]
         if engineering:y=y*float(r[4])/float(r[7])+float(r[5])

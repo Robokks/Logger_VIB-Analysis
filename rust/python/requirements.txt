@@ -10,3 +10,5 @@ openpyxl>=3.1,<4
 python-docx>=1.1,<2
 
 pyuff==2.5.8
+
+nptdms>=1.9,<2

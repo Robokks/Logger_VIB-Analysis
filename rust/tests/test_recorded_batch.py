@@ -12,6 +12,10 @@ from dashboard import Dashboard
 from offline_review import OfflineReview
 from recorded_batch import RecordedBatchDialog,Settings,report_rows,bounds,write_report
 from vibration import load_dll
+def load_pdf(path):
+    # Never pass a disk path to QtPdf on Windows: its native backend may retain the file handle after close.
+    buf=QtCore.QBuffer();buf.setData(QtCore.QByteArray(path.read_bytes()));buf.open(QtCore.QIODevice.OpenModeFlag.ReadOnly)
+    doc=QtPdf.QPdfDocument();doc.load(buf);return doc,buf
 class RecordedBatch(unittest.TestCase):
     def test_recorded_batch_all_subset_peaks_pdf(self):
         app=QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
@@ -41,14 +45,14 @@ class RecordedBatch(unittest.TestCase):
                 with patch.object(QtWidgets.QFileDialog,"getSaveFileName",return_value=(str(path),"PDF")):dlg.pdf.click()
                 self.assertIn(f"{len(ids)} recorded channels",dlg.note.text(),dlg.note.text())
                 self.assertGreater(path.stat().st_size,1000)
-                doc=QtPdf.QPdfDocument();self.assertEqual(doc.load(str(path)),QtPdf.QPdfDocument.Error.None_);self.assertEqual(doc.pageCount(),len(ids))
+                doc,buf=load_pdf(path);self.assertEqual(doc.error(),QtPdf.QPdfDocument.Error.None_);self.assertEqual(doc.pageCount(),len(ids))
                 for i,ch in enumerate(ids):
                     content=doc.getAllText(i).text();self.assertIn(ch,content);self.assertIn("qualifying FFT peaks",content)
-                doc.close()
+                doc.close();del doc;buf.close();path.unlink()
             # More peaks than fit on the first page: ensure the remainder is printed.
             many=dict(out[0]);many["peaks"]=[(900+j*5,1.) for j in range(25)]
             extra=pathlib.Path(tmp)/"continued.pdf";self.assertEqual(write_report(iter([many]),extra),(1,2))
-            doc=QtPdf.QPdfDocument();self.assertEqual(doc.load(str(extra)),QtPdf.QPdfDocument.Error.None_);self.assertEqual(doc.pageCount(),2);self.assertIn("Peak list continued",doc.getAllText(1).text());doc.close()
+            doc,buf=load_pdf(extra);self.assertEqual(doc.error(),QtPdf.QPdfDocument.Error.None_);self.assertEqual(doc.pageCount(),2);self.assertIn("Peak list continued",doc.getAllText(1).text());doc.close();del doc;buf.close();extra.unlink()
             dlg.whole.setChecked(True);self.assertEqual(bounds(run,dlg.settings()),(0,10240))
             whole=next(report_rows(run,["CH003"],dlg.settings(),lib));self.assertEqual(whole["count"],run.count);self.assertEqual(whole["peaks"],out[2]["peaks"])
             dlg.select_all(False);self.assertFalse(dlg.pdf.isEnabled());self.assertFalse(dlg.print.isEnabled())

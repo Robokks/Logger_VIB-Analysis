@@ -58,18 +58,21 @@ class Trigger:
         return int(hits[0]) if len(hits) else None
 class EventCapture:
     """Continuous raw-voltage recording; memory use bounded by a source block."""
-    def __init__(self,rows,c,fs,folder,seconds,mode,channel,threshold):
+    def __init__(self,rows,c,fs,folder,seconds,mode,channel,threshold,storage='Raw voltage',durable=False):
         self.rows=validate(rows);self.ids=[i for i in range(c) if self.rows[i][6]=="1"]
         if channel not in self.ids:raise ValueError("Trigger channel must be available and enabled")
         if not math.isfinite(fs) or not 1<=fs<=1e6 or not .05<=seconds<=86400:raise ValueError("Invalid rate or duration (0.05–86400 s)")
+        if storage not in ("Raw voltage","TDMS engineering"):raise ValueError("Invalid recording format")
+        self.storage=storage;self.durable=durable;self.tdms=None;self.committed_bytes=0
         self.fs=fs;self.channel=channel;self.target=round(fs*seconds);self.count=0
         if self.target<1:raise ValueError("Duration too short")
         self.folder=pathlib.Path(folder).expanduser().resolve();self.folder.mkdir(parents=True,exist_ok=True)
         self.bytes_required=self.target*len(self.ids)*4
+        if storage=="TDMS engineering":self.bytes_required+=max(65536,self.target//max(1,round(fs*.05))*len(self.ids)*256)
         if shutil.disk_usage(self.folder).free<self.bytes_required+64*1024**2:raise OSError(f"Insufficient disk: need {self.bytes_required/1e9:.3f} GB plus reserve")
         self.trigger=Trigger(mode,threshold);self.state="ARMED";self.first=None;self.run=None;self.path=None;self.file=None;self.reason="";self.last_checkpoint=0.;self.last_sine=None
     def metadata(self):
-        return {"format":"VIB-raw-1","source":"TCP simulator","state":self.state,"reason":self.reason,"run":self.run,"first_sample":self.first,"next_sample":None if self.first is None else self.first+self.count,"sample_rate_hz":self.fs,"samples_per_channel":self.count,"target_samples_per_channel":self.target,"channel_ids":[self.rows[i][0] for i in self.ids],"layout":"sample-major","dtype":"<f4","input_unit":"V","trigger":{"mode":self.trigger.mode,"channel":self.rows[self.channel][0],"threshold_engineering":self.trigger.threshold},"setup":"channels.csv","data":"voltage.f32"}
+        return {"format":"VIB-tdms-1" if self.tdms is not None or self.storage=="TDMS engineering" else "VIB-raw-1","source":"TCP simulator","state":self.state,"reason":self.reason,"run":self.run,"first_sample":self.first,"next_sample":None if self.first is None else self.first+self.count,"sample_rate_hz":self.fs,"samples_per_channel":self.count,"target_samples_per_channel":self.target,"channel_ids":[self.rows[i][0] for i in self.ids],"layout":"TDMS channels" if self.storage=="TDMS engineering" else "sample-major","dtype":"<f4","input_unit":"engineering" if self.storage=="TDMS engineering" else "V","committed_bytes":self.committed_bytes,"trigger":{"mode":self.trigger.mode,"channel":self.rows[self.channel][0],"threshold_engineering":self.trigger.threshold},"setup":"channels.csv","data":"waveform.tdms" if self.storage=="TDMS engineering" else "voltage.f32"}
     def checkpoint(self):
         if not self.path:return
         tmp=self.path/"event.json.tmp"
@@ -83,7 +86,11 @@ class EventCapture:
         p.mkdir();self.path=p
         save(p/"channels.csv",self.rows)
         with (p/"channels.csv").open("r+b") as setup:setup.flush();os.fsync(setup.fileno())
-        self.file=(p/"voltage.f32").open("xb",buffering=0)
+        if self.storage=="TDMS engineering":
+            from tdms_recording import TdmsSegments
+            self.file=(p/"waveform.tdms").open("x+b",buffering=0);self.tdms=TdmsSegments(self.file,self.rows,self.ids,self.fs,self.first,self.run)
+            self.flush_data()
+        else:self.file=(p/"voltage.f32").open("xb",buffering=0)
         self.state="CAPTURING";self.checkpoint()
     def feed(self,raw,engineering,manual=False):
         if self.state not in ("ARMED","CAPTURING"):return None
@@ -95,16 +102,20 @@ class EventCapture:
         if raw.run!=self.run or raw.fs!=self.fs or raw.first+start!=self.first+self.count:raise ValueError("Recording discontinuity")
         n=min(self.target-self.count,raw.data.shape[1]-start)
         if n:
-            block=np.ascontiguousarray(raw.data[self.ids,start:start+n].T,dtype="<f4");view=memoryview(block).cast("B")
-            while view:
-                written=self.file.write(view)
-                if not written:raise OSError("Short recording write")
-                view=view[written:]
+            if self.tdms is not None:self.tdms.write(engineering[self.ids,start:start+n])
+            else:
+                block=np.ascontiguousarray(raw.data[self.ids,start:start+n].T,dtype="<f4");view=memoryview(block).cast("B")
+                while view:
+                    written=self.file.write(view)
+                    if not written:raise OSError("Short recording write")
+                    view=view[written:]
             self.count+=n
         if self.count==self.target:self.finish("COMPLETE")
-        elif time.monotonic()-self.last_checkpoint>=5.:
-            self.file.flush();os.fsync(self.file.fileno());self.checkpoint()
+        elif self.durable or self.tdms is not None or time.monotonic()-self.last_checkpoint>=5.:
+            self.flush_data();self.checkpoint()
         return event
+    def flush_data(self):
+        self.file.flush();os.fsync(self.file.fileno());self.committed_bytes=self.file.tell()
     def store_sine(self,result):
         if result is None or self.path is None or self.state not in ("CAPTURING","COMPLETE"):return
         info,rows=result
@@ -119,7 +130,9 @@ class EventCapture:
         if self.state in ("COMPLETE","INCOMPLETE","CANCELLED","FAULT"):return
         self.state=state;self.reason=reason
         if self.file:
-            try:self.file.flush();os.fsync(self.file.fileno())
+            try:
+                if self.tdms is not None:self.tdms.close()
+                self.flush_data()
             except OSError as exc:self.state="FAULT";self.reason=str(exc)
             finally:self.file.close();self.file=None
         if self.path:self.checkpoint()
