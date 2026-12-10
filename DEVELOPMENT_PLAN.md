@@ -131,3 +131,5 @@ Experimental Network Streams source selection via optional nwstreams package: st
 Run #107: 128-channel fixed, swept sine, random tests passed; both slow-disk/slow-DSP disconnect tests matched every one of 10,485,760 samples each. All-channel SRS failed because the read capacity still counted only one channel; corrected to len(output). Simulator adds eight-block source spool and reports queue/backpressure. New regression and latest Windows CI pending; no merge.
 
 Recording fault-path hardening: a final flush/checkpoint failure reports FAULT, not COMPLETE; stop waits for receiver/writer shutdown; full TCP CRC/sequence error regression verifies no ACK for faulty frame and preservation of committed prefix. Windows tests pending; no merge.
+
+Network Streams stand-in test follow-up (Run #109 ARMED timeout): pace synthetic endpoint, explicitly wait for arm acknowledgement before fire, inject disconnect during active capture, compare exact samples from recorded first index and cumulative ACKs. Diagnostic context added to failures. Actual NI endpoints remain NOT RUN.

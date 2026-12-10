@@ -1,5 +1,5 @@
 """Network Streams adapter contract with stand-in string endpoints (not NI hardware)."""
-import os,sys,pathlib,struct,threading,tempfile,unittest
+import os,sys,pathlib,struct,threading,tempfile,unittest,time
 os.environ.setdefault("QT_QPA_PLATFORM","windows")
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]/"python"))
 import numpy as np
@@ -17,7 +17,7 @@ class FakeNW:
     class ProtocolError(Exception):pass
     class StreamClosed(ProtocolError):pass
     def __init__(self):
-        self.seq=0;self.index=0;self.calls=0;self.hello=[];self.acks=[];self.forced=False
+        self.seq=0;self.index=0;self.calls=0;self.hello=[];self.acks=[];self.forced=False;self.drop_at=None
     def connect(self,*args,**kw):
         self.calls+=1;return Endpoint(self)
 class Endpoint:
@@ -33,8 +33,8 @@ class Endpoint:
             self.nw.acks.append((run,seq,index));self.nw.seq=seq;self.nw.index=index;self.pending=False
         else:raise AssertionError("Wrong tag")
     def read_raw(self,timeout):
-        n=self.nw
-        if n.seq==2 and not n.forced:n.forced=True;raise n.StreamClosed("simulated endpoint drop")
+        n=self.nw;time.sleep(.02)
+        if n.drop_at is not None and n.seq>=n.drop_at and not n.forced:n.forced=True;raise n.StreamClosed("simulated endpoint drop")
         assert not self.pending;self.pending=True
         x=np.stack([np.arange(n.index,n.index+10,dtype=np.float32),np.arange(n.index,n.index+10,dtype=np.float32)+1000])
         h,p=encode(Frame(7,n.seq,n.index,NO_TRIGGER,1000.,0,x));v=h+bytes(p)
@@ -48,10 +48,18 @@ class NSAdapterTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp,patch("acquisition_pipeline.Pipeline.connect",lambda self:NetworkStreamsTransport("mock",nw=fake)):
             rx=Receiver("mock",0,200,0,1,1,0,settings={"reliable":True,"transport":"Network Streams"})
             try:
-                rx.capture_command("arm",dict(rows=defaults(),folder=tmp,seconds=.1,mode="Manual",channel=0,threshold=0,storage="TDMS engineering"));rx.capture_command("fire");rx.start()
-                self.assertTrue(wait(lambda:rx.capture_status[0] in ("COMPLETE","FAULT"),15),str(rx.capture_status));self.assertEqual(rx.capture_status[0],"COMPLETE",str(rx.capture_status))
-                r=Run(rx.capture_status[3]);self.assertEqual(r.count,100);np.testing.assert_array_equal(r.extract("CH001")[1],np.arange(100));np.testing.assert_array_equal(r.extract("CH002")[1],np.arange(100)+1000)
-                self.assertIn((7,2,20),fake.hello);self.assertGreaterEqual(rx.pipeline.reconnects,1);self.assertEqual(fake.acks[:10],[(7,i,10*i) for i in range(1,11)])
-                del r
+                rx.capture_command("arm",dict(rows=defaults(),folder=tmp,seconds=.3,mode="Manual",channel=0,threshold=0,storage="TDMS engineering"));rx.start()
+                def diagnostic():
+                    q=getattr(rx,"pipeline",None)
+                    return f"{rx.capture_status} received={getattr(q,'received',None)} writer={getattr(q,'committed',None)} failure={getattr(q,'failure',None)} acks={len(fake.acks)} commands={rx.commands.qsize()} DSP={getattr(q,'analysis_failure',None)}"
+                self.assertTrue(wait(lambda:rx.capture_status[0]=="ARMED" and len(fake.acks)>=1),diagnostic())
+                rx.capture_command("fire")
+                self.assertTrue(wait(lambda:rx.capture_status[0]=="CAPTURING"),diagnostic())
+                fake.drop_at=fake.seq+2
+                self.assertTrue(wait(lambda:rx.capture_status[0] in ("COMPLETE","FAULT"),15),diagnostic());self.assertEqual(rx.capture_status[0],"COMPLETE",diagnostic())
+                r=Run(rx.capture_status[3]);self.assertEqual(r.count,300);first=r.meta["first_sample"];np.testing.assert_array_equal(r.extract("CH001")[1],np.arange(first,first+300));np.testing.assert_array_equal(r.extract("CH002")[1],np.arange(first,first+300)+1000)
+                self.assertTrue(fake.forced);self.assertIn((7,fake.drop_at,10*fake.drop_at),fake.hello);self.assertGreaterEqual(rx.pipeline.reconnects,1)
+                acks=fake.acks[:(first+300)//10];self.assertEqual(acks,[(7,i,10*i) for i in range(1,len(acks)+1)])
+                r.close()
             finally:rx.stop();self.assertTrue(rx.wait(15000))
 if __name__=="__main__":unittest.main(verbosity=2)
