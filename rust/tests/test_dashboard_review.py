@@ -10,15 +10,26 @@ OUT=pathlib.Path("ui-screenshots")
 def wait(pred,seconds=15):
     end=time.monotonic()+seconds
     while time.monotonic()<end:
-        QtTest.QTest.qWait(50)
+        QtWidgets.QApplication.processEvents()
         if pred():return True
-    return False
+        # qWait can hold the GIL and starve Python recording workers.
+        time.sleep(.05)
+    QtWidgets.QApplication.processEvents()
+    return bool(pred())
 def capture(win,name):
     OUT.mkdir(exist_ok=True);QtTest.QTest.qWait(180)
     assert win.grab().save(str(OUT/(name+".png")))
 class TestDashboardReview(unittest.TestCase):
     @classmethod
     def setUpClass(cls):cls.app=QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    def test_wait_releases_worker_thread(self):
+        done=threading.Event()
+        def worker():
+            for _ in range(10):time.sleep(.02)
+            done.set()
+        t=threading.Thread(target=worker);t.start()
+        try:self.assertTrue(wait(done.is_set,2),"Qt wait starved Python worker")
+        finally:t.join(3)
     def test_startup_real_dashboard(self):
         win=Dashboard()
         try:
