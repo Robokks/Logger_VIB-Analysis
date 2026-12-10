@@ -19,7 +19,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m pip install numpy scipy psutil
+      - run: python -m pip install -r python/requirements.txt
       - run: python tests/python_dll_test.py
       - run: python tests/test_sine_dll.py
       - run: python tests/test_shock_dll.py
@@ -31,6 +31,9 @@ jobs:
       - run: python tests/test_simulator_dll.py
       - run: python tests/test_endurance_dll.py
       - run: python tests/test_integration_dll.py
+      - run: python tests/test_tcp_dashboard.py
+        env:
+          QT_QPA_PLATFORM: offscreen
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
@@ -58,6 +61,7 @@ jobs:
             rust/tests/fixtures/*
             rust/python/*.py
             rust/endurance-smoke.json
+            rust/dashboard-ci.png
             rust/dist/vibration-engine-windows-x64.zip
             rust/dependency-tree.txt
             rust/dll-dependencies.txt
