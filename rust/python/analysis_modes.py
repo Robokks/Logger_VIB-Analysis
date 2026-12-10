@@ -10,9 +10,29 @@ class ShockInfo(C.Structure):
     _fields_=[(k,U64) for k in ("run_id","trigger_sample","first_sample","next_sample","accepted_samples")]+[("state",U32),("reserved",U32)]
 class ShockBin(C.Structure):
     _fields_=[(k,D) for k in ("primary_positive","primary_negative","primary_maximax","residual_positive","residual_negative","residual_maximax","positive","negative","maximax")]
+def validate_sine(lo,hi,band,mode,fs=None):
+    if not np.isfinite(lo) or lo<=0:raise ValueError(f"Sine lower frequency {lo:g} Hz must be > 0")
+    if not np.isfinite(hi) or hi<=lo:raise ValueError(f"Sine upper frequency {hi:g} Hz must exceed lower frequency {lo:g} Hz")
+    if fs is not None and hi>=fs/4:raise ValueError(f"Sine upper frequency {hi:g} Hz must be < sample rate/4 ({fs/4:g} Hz at {fs:g} S/s)")
+    if mode not in (0,1):raise ValueError("Sine bandwidth mode must be fixed Hz or proportional percent")
+    if not np.isfinite(band) or band<=0:raise ValueError(f"Sine bandwidth {band:g} must be > 0")
+    if mode==0 and band>=lo:raise ValueError(f"Sine fixed bandwidth {band:g} Hz must be < lower frequency {lo:g} Hz")
+    if mode==1 and band>=100:raise ValueError(f"Sine proportional bandwidth {band:g}% must be < 100%")
+
+def validate_srs(damping,lo,hi,div,fs=None,lp=0.,hp=0.):
+    if not np.isfinite(damping) or not .01<=damping<=.99:raise ValueError(f"SRS damping {100*damping:g}% must be 1–99%")
+    if not np.isfinite(lo) or lo<.1:raise ValueError(f"SRS lower frequency {lo:g} Hz must be >= 0.1 Hz")
+    if not np.isfinite(hi) or hi<=lo:raise ValueError(f"SRS upper frequency {hi:g} Hz must exceed lower frequency {lo:g} Hz")
+    upper=min(20000,fs/5) if fs is not None else 20000
+    if hi>upper:raise ValueError(f"SRS upper frequency {hi:g} Hz exceeds {upper:g} Hz (20 kHz and sample rate/5 limit)")
+    if div not in (1,3,6,12,24):raise ValueError("SRS octave division must be 1, 3, 6, 12 or 24")
+    if int(np.floor(np.log2(hi/lo)*div))+1>512:raise ValueError("SRS frequency grid exceeds 512 bins; raise lower frequency, lower upper frequency or reduce octave division")
+    if not np.isfinite(lp) or lp<0 or (fs is not None and lp>=fs/2):raise ValueError(f"SRS low-pass cutoff {lp:g} Hz must be zero (off) or below Nyquist")
+    if not np.isfinite(hp) or hp<0 or (hp and not hp<lp):raise ValueError(f"SRS band-pass lower cutoff {hp:g} Hz must be zero (off) or below positive upper cutoff {lp:g} Hz")
+
 class Sine(Handle):
     def __init__(self,lib,c,fs,b,ref,lo,hi,band,mode):
-        super().__init__(lib);self.c=c
+        super().__init__(lib);validate_sine(lo,hi,band,mode,fs);self.c=c
         self._destroy=bind(lib,"ve_sine_destroy",None,[P])
         self._push=bind(lib,"ve_sine_push",C.c_int32,[P,U64,U64,U32,FP,SZ])
         self._read=bind(lib,"ve_sine_read",C.c_int32,[P,C.POINTER(SineInfo),C.POINTER(SineRow),SZ])
@@ -29,7 +49,7 @@ class Sine(Handle):
 class Shock(Handle):
     """Selected or all-channel SRS, with a bounded post-trigger capture; no pretrigger."""
     def __init__(self,lib,fs,b,ch,damping,lo,hi,div,duration,lp=0.,hp=0.,dc=False,trend=False,channels=1):
-        super().__init__(lib);self.ch=ch;self.channels=channels;self.all_result=None;self.full_raw=[];self.fs=fs;self.total=max(2,round(duration*fs));self.remaining=0;self.event=None
+        super().__init__(lib);validate_srs(damping,lo,hi,div,fs,lp,hp);self.ch=ch;self.channels=channels;self.all_result=None;self.full_raw=[];self.fs=fs;self.total=max(2,round(duration*fs));self.remaining=0;self.event=None
         self.freq=lo*2.**(np.arange(int(np.floor(np.log2(hi/lo)*div))+1)/div)
         self._destroy=bind(lib,"ve_shock_destroy",None,[P])
         self._begin=bind(lib,"ve_shock_begin",C.c_int32,[P,U64,U64,U64,DP,SZ])
