@@ -391,3 +391,5 @@ mod tests {
 pub mod multi;
 
 pub mod sine;
+
+pub mod shock;
