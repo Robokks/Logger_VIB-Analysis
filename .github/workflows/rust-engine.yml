@@ -21,6 +21,7 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install -r python/requirements.txt
       - run: python -m compileall -q python tests
+        id: syntax
       - run: python tests/python_dll_test.py
       - run: python tests/test_sine_dll.py
       - run: python tests/test_shock_dll.py
@@ -51,16 +52,20 @@ jobs:
         env:
           QT_QPA_PLATFORM: windows
       - run: python tests/test_part7_math.py
+      - run: python tests/test_live_srs_preprocessing.py
       - run: python tests/test_part6_transient.py
       - run: python tests/test_source_rate.py
       - run: python tests/test_part5_random.py
       - run: python tests/test_part4_sine.py
       - run: python tests/test_part3_data.py
+        if: ${{ !cancelled() && steps.syntax.outcome == 'success' }}
       - name: Part 2 plot reports and picking
+        if: ${{ !cancelled() && steps.syntax.outcome == 'success' }}
         run: python tests/test_part2_display.py
         env:
           QT_QPA_PLATFORM: windows
       - name: Part 1 acquisition setup and trigger tests
+        if: ${{ !cancelled() && steps.syntax.outcome == 'success' }}
         run: python tests/test_acquisition_part1.py
         env:
           QT_QPA_PLATFORM: windows

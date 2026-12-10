@@ -30,7 +30,8 @@ class TestWorkstation(unittest.TestCase):
                     self.assertAlmostEqual(win.frame[1]["stats"]["rms"][0],2/np.sqrt(2),delta=.02)
                     if key=="cross":self.assertAlmostEqual(result["bins"][0,20]["coherence"],1.,places=6)
                     elif key=="sine":self.assertAlmostEqual(result[0].frequency_hz,1000.,delta=1);self.assertAlmostEqual(result[1][0]["fundamental_peak"],2.,delta=.03)
-                    else:self.assertEqual(result[0].state,2);self.assertTrue(np.isfinite(result[2]["residual_maximax"]).all())
+                    else:
+                        self.assertEqual(result[0].state,2);self.assertTrue(np.isfinite(result[2]["residual_maximax"]).all());win.srs_component.setCurrentText("negative");QtTest.QTest.qWait(100);np.testing.assert_allclose(win.srs_line.yData,result[2]["negative"])
                     QtTest.QTest.qWait(100);out=pathlib.Path("ui-screenshots");out.mkdir(exist_ok=True)
                     self.assertTrue(win.grab().save(str(out/f"active-analysis-{page}-light.png")))
                     win.theme.setCurrentText("Dark");QtTest.QTest.qWait(150);self.assertTrue(win.grab().save(str(out/f"active-analysis-{page}-dark.png")));win.theme.setCurrentText("Light")
