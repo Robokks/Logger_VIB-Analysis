@@ -99,3 +99,5 @@ Part 5 increment: offline native FFT/PSD/CSD/FRF/coherence/phase/circular correl
 Part 6 increment: offline transient waveform, causal low/band-pass, DC/detrend, native SRS all 9 components and tolerance CSV overlays, processed export and plot reports. Workstation recording trigger forwarded to live selected-channel SRS. Live preprocessing/multichannel SRS and physical trigger not qualified. CI pending.
 
 Part 7 increment: offline non-destructive real/complex operations, calculus, trig/hyperbolic, smoothing, polynomial, spike removal, signal edits and causal filters, explicit trusted executable NPZ adapter, derived-data re-analysis. MATLAB/C/C++/Java adapter implementations and end-user integration not validated; GUI complex input and live processing are limited. CI pending. No merge; long-duration and hardware qualification remain with user.
+
+Integration corrections: Python 3.12-compatible pyuff pinned at 2.5.8 (newer versions unavailable in Windows CI), Qt disconnect test waits for the queued GUI state, recording arm status race removed; offline controls grouped into tabs. Final regression pending.

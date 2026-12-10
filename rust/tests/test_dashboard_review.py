@@ -95,6 +95,6 @@ class TestDashboardReview(unittest.TestCase):
             for i,name in [(1,"random-empty"),(2,"sine-empty"),(3,"srs-empty"),(4,"acquisition"),(5,"channels"),(6,"diagnostics")]:
                 win.nav.setCurrentIndex(i);capture(win,f"{10+i}-{name}-light")
                 win.theme.setCurrentText("Dark");capture(win,f"{10+i}-{name}-dark");win.theme.setCurrentText("Light")
-            win.disconnect_btn.click();self.assertTrue(wait(lambda:not win.worker.isRunning(),8));self.assertTrue(win.connect_btn.isEnabled())
+            win.disconnect_btn.click();self.assertTrue(wait(lambda:not win.worker.isRunning() and win.connect_btn.isEnabled(),8))
         finally:win.close();server.stop();thread.join(5)
 if __name__=="__main__":unittest.main(verbosity=2)

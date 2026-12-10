@@ -30,8 +30,12 @@ class Receiver(QtCore.QThread):
         self.settings=settings or {};self.calibration=calibration;self.events=[];self.capture=None;self.commands=queue.Queue(maxsize=8);self.capture_status=('PREVIEW',0,0,'')
         self.stop_flag=threading.Event();self.latest=Latest();self.sock=None;self.guard=threading.Lock();self.trigger=None
     def capture_command(self,command,value=None):
-        self.commands.put_nowait((command,value))
-        if command=="arm":self.capture_status=("ARMING",0,0,"")
+        if command=="arm":
+            if self.capture_status[0] in ("ARMING","ARMED","CAPTURING"):raise ValueError("Recording already active")
+            previous=self.capture_status;self.capture_status=("ARMING",0,0,"")
+            try:self.commands.put_nowait((command,value))
+            except queue.Full:self.capture_status=previous;raise
+        else:self.commands.put_nowait((command,value))
     def stop(self):
         self.stop_flag.set()
         with self.guard:
@@ -474,7 +478,7 @@ class Dashboard(QtWidgets.QMainWindow):
         if p:self.event_folder.setText(p)
     def verify_all(self):
         self.nav.setCurrentIndex(0);self.set_all(True);self.grid_domain.setCurrentText("Time waveform");self.grid_size.setCurrentText("16");self.layout_mode.setCurrentText("Grid");self.freeze.setChecked(False)
-        self.note.setText("Preview all source channels — recording not started.")
+        self.note.setText("Preview all source channels — recording status unchanged.")
     def arm_event(self):
         if not self.worker or not self.worker.isRunning() or self.state.text()!="CONNECTED" or self.frame is None:return
         try:
