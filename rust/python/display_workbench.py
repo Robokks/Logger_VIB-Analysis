@@ -27,27 +27,43 @@ def report(plots,points,pdf=None,parent=None):
     if pdf:printer.setOutputFormat(QtPrintSupport.QPrinter.OutputFormat.PdfFormat);printer.setOutputFileName(str(pdf))
     elif QtPrintSupport.QPrintDialog(printer,parent).exec()!=QtWidgets.QDialog.DialogCode.Accepted:return False
     doc.print_(printer);return True
-def word_report(plots,series,points,path):
-    # Word contains editable data tables (bounded) plus full-resolution companion CSV.
+def word_report(plots,series,points,path,waterfalls=None,tracking=None):
     from docx import Document
-    from docx.shared import Inches
+    from word_chart import add_chart
     doc=Document();doc.add_heading("Vibration analysis plots",0);root=pathlib.Path(path).with_suffix("")
+    doc.add_paragraph("Native editable XY charts: in desktop Word use Chart Design > Edit Data to inspect or edit the embedded workbook. Hovering may show individual plotted values, depending on Word version. Word cannot provide the workstation's moving crosshair, snap-to-peak or live delta cursors. Cursor markers and tables are snapshots. Charts use linear raw numeric axes, not workstation display transforms.")
+    companion={}
     for i,(title,p) in enumerate(plots):
-        doc.add_heading(title,1);doc.add_picture(io.BytesIO(image_bytes(p)),width=Inches(6.3))
+        doc.add_heading(title,1);rows=list(series[title]);marked=list(points.get(title,[]));cursor=(tracking or {}).get(title);chart_rows=rows
+        xlabel=p.getAxis("bottom").labelText or "X";ylabel=p.getAxis("left").labelText or "Y"
+        for axis,label in (("bottom",xlabel),("left",ylabel)):
+            unit=p.getAxis(axis).labelUnits
+            if unit:
+                if axis=="bottom":xlabel=label+" ("+unit+")"
+                else:ylabel=label+" ("+unit+")"
+        if waterfalls and title in waterfalls:
+            tt,h,z=waterfalls[title];rows=[(f"Time {time:.9g} s",h,z[j]) for j,time in enumerate(tt)];idx=set(np.linspace(0,len(tt)-1,min(16,len(tt)),dtype=int))
+            if cursor is not None:
+                freq,time,level=cursor;j=int(np.argmin(abs(tt-time)));idx.add(j);marked.append((f"Tracking cursor at {tt[j]:.9g} s",freq,level))
+            chart_rows=[rows[j] for j in sorted(idx)];xlabel="Frequency (Hz)";ylabel="Power (dB)"
+            doc.add_paragraph(f"Word cannot reproduce the interactive waterfall heatmap. This editable XY chart shows {len(chart_rows)} representative time slices of {len(rows)}; the CSV includes every exported slice.")
+        elif cursor is not None:
+            name,x,y=cursor;marked.append(("Tracking: "+name,x,y))
+        reduced,companion[title]=add_chart(doc,title,chart_rows,marked,xlabel,ylabel)
+        if reduced:
+            doc.add_paragraph("Long traces use a min/max envelope in the editable chart and browser companion. Full numeric data are preserved in the CSV. "+ "; ".join(f"{name}: {n:,} source points → {m:,} chart points" for name,n,m in reduced))
         csvpath=root.with_name(root.name+f"_plot_{i+1}.csv")
         with csvpath.open("w",newline="",encoding="utf-8") as f:
             w=csv.writer(f);w.writerow(["series","x","y"])
-            for name,x,y in series[title]:
-                w.writerows((name,a,b) for a,b in zip(x,y))
+            for name,x,y in rows:w.writerows((name,a,b) for a,b in zip(x,y))
         doc.add_paragraph("Full numeric plot data: "+csvpath.name)
         tab=doc.add_table(rows=1,cols=3)
-        for c,v in zip(tab.rows[0].cells,["Series","X","Y"]):c.text=v
-        for name,x,y in points.get(title,[]):
-            for c,v in zip(tab.add_row().cells,[name,f"{x:.7g}",f"{y:.7g}"]):c.text=v
+        for c,value in zip(tab.rows[0].cells,["Series / cursor","X","Y"]):c.text=value
+        for name,x,y in marked:
+            for c,value in zip(tab.add_row().cells,[name,f"{x:.16g}",f"{y:.16g}"]):c.text=value
+    interactive_companion(root.with_name(root.name+"_cursor.html"),companion)
+    doc.add_paragraph("Interactive cursor companion: "+root.name+"_cursor.html (open in browser; same data as the chart).")
     doc.save(path)
-    interactive_companion(root.with_name(root.name+"_cursor.html"),series)
-    # Companion is local and self-contained; no external scripts or internet.
-    doc.add_paragraph("Interactive cursor companion: "+root.name+"_cursor.html (open in browser).");doc.save(path)
 def interactive_companion(path,series):
     data={title:[{"name":name,"x":np.asarray(x,dtype=float).tolist(),"y":np.asarray(y,dtype=float).tolist()} for name,x,y in rows] for title,rows in series.items()}
     # Strict JSON; replace invalid samples with null before writing.
@@ -60,7 +76,7 @@ def interactive_companion(path,series):
 class PlotReview(QtWidgets.QDialog):
     """Snapshot review does not interfere with acquisition or mutate raw files."""
     def __init__(self,owner,include_live=True):
-        super().__init__(owner);self.owner=owner;self.setWindowTitle("Plot review and reporting");self.resize(1100,760);self.series={};self.plots={};self.points={};self.markers={};self.tile_windows=[];self.tracking={};self.waterfalls={};self.include_live=include_live
+        super().__init__(owner);self.owner=owner;self.setWindowTitle("Plot review and reporting");self.resize(1100,760);self.series={};self.plots={};self.points={};self.markers={};self.tile_windows=[];self.tracking={};self.tracking_points={};self.waterfalls={};self.include_live=include_live
         l=QtWidgets.QVBoxLayout(self);bar=QtWidgets.QHBoxLayout();l.addLayout(bar)
         self.pick=QtWidgets.QComboBox();bar.addWidget(self.pick,1)
         self.lo=QtWidgets.QDoubleSpinBox();self.hi=QtWidgets.QDoubleSpinBox();self.amin=QtWidgets.QDoubleSpinBox();self.amax=QtWidgets.QDoubleSpinBox()
@@ -78,7 +94,14 @@ class PlotReview(QtWidgets.QDialog):
         bar2=QtWidgets.QHBoxLayout();self.track=QtWidgets.QCheckBox("Tracking cursor");self.track.setChecked(True);self.track_readout=QtWidgets.QLabel("Move over plot");bar2.addWidget(self.track);bar2.addWidget(self.track_readout,1);l.insertLayout(1,bar2);self.track.toggled.connect(self.toggle_tracking)
         for p,z in (list(owner.graphs.items.items()) if include_live else []):
             data=[(r["name"],r["x"].copy(),r["y"].copy()) for line,r in z["curves"].items() if line.isVisible() and line in p.plotItem.listDataItems() and line.xData is not None and len(line.xData)]
-            if data:self.add_plot(z["key"],data)
+            if data:
+                title=self.add_plot(z["key"],data)
+                if z.get("lines"):
+                    name,x,y=data[0];valid=np.flatnonzero(np.isfinite(x)&np.isfinite(y))
+                    for j,line in enumerate(z["lines"]):
+                        if line.isVisible() and len(valid):
+                            pos=10**line.value() if p.plotItem.ctrl.logXCheck.isChecked() else line.value()
+                            k=valid[np.argmin(abs(x[valid]-pos))];self.add_point(title,f"C{j+1}: {name}",float(x[k]),float(y[k]))
     def add_plot(self,title,data):
         if title in self.plots:title+=f" ({len(self.plots)+1})"
         p=pg.PlotWidget(background="#192739" if self.owner.dark else "w");p.setTitle(title);p.showGrid(x=True,y=True);p.addLegend()
@@ -97,7 +120,7 @@ class PlotReview(QtWidgets.QDialog):
         if not on:
             for pair in self.tracking.values():
                 for line in pair:line.hide()
-            self.track_readout.setText("Tracking disabled")
+            self.tracking_points.clear();self.track_readout.setText("Tracking disabled")
     def track_scene(self,title,pos):
         p=self.plots[title]
         if self.track.isChecked() and p is self.tabs.currentWidget() and p.plotItem.vb.sceneBoundingRect().contains(pos):
@@ -114,7 +137,7 @@ class PlotReview(QtWidgets.QDialog):
                     k=valid[np.argmin(abs(xx[valid]-x))];candidates.append((abs(float(yy[k])-y),name,float(xx[k]),float(yy[k])))
             if not candidates:return None
             _,name,a,b=min(candidates);result=(name,a,b);label=f"{name} | X {a:.8g} | Y {b:.8g}"
-        vx,hy=self.tracking[title];vx.setValue(a);hy.setValue(b);vx.show();hy.show();self.track_readout.setText(label);return result
+        self.tracking_points[title]=result;vx,hy=self.tracking[title];vx.setValue(a);hy.setValue(b);vx.show();hy.show();self.track_readout.setText(label);return result
     def add_waterfall(self,title,t,h,z):
         if title in self.plots:title+=f" ({len(self.plots)+1})"
         p=pg.PlotWidget(background="#192739" if self.owner.dark else "w");p.setTitle(title);p.setLabel("bottom","Frequency",units="Hz");p.setLabel("left","Time",units="s")
@@ -185,7 +208,9 @@ class PlotReview(QtWidgets.QDialog):
         if not self.plots:return
         path,_=QtWidgets.QFileDialog.getSaveFileName(self,"Word plot report","plots.docx","Word (*.docx)")
         if path:
-            chosen=self.chosen(all_);word_report(chosen,{k:self.series[k] for k,_ in chosen},self.points,path)
+            try:
+                chosen=self.chosen(all_);word_report(chosen,{k:self.series[k] for k,_ in chosen},self.points,path,self.waterfalls,self.tracking_points)
+            except Exception as exc:QtWidgets.QMessageBox.warning(self,"Word report",str(exc))
 class Waterfall(QtWidgets.QDialog):
     def __init__(self,owner):
         super().__init__(owner);self.owner=owner;self.setWindowTitle("Live FFT waterfall");self.resize(900,580);self.rows=[];self.key=None;self.last=None
