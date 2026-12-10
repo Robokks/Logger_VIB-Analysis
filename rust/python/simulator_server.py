@@ -12,8 +12,8 @@ def gui(args):
     trigger=QtWidgets.QSpinBox();trigger.setRange(1,args.channels);ch.valueChanged.connect(trigger.setMaximum)
     polarity=QtWidgets.QComboBox();polarity.addItems(["Rising","Falling"])
     for name,widget in [("Bind address",host),("TCP port",port),("Channels",ch),("Trigger channel",trigger),("Threshold",threshold),("Edge",polarity)]:form.addRow(name,widget)
-    layout.addLayout(form);buttons=QtWidgets.QHBoxLayout();start=QtWidgets.QPushButton("Start server");stop=QtWidgets.QPushButton("Stop");arm=QtWidgets.QPushButton("Re-arm trigger");manual=QtWidgets.QPushButton("Manual trigger")
-    for b in (start,stop,arm,manual):buttons.addWidget(b)
+    layout.addLayout(form);buttons=QtWidgets.QHBoxLayout();start=QtWidgets.QPushButton("Start server");stop=QtWidgets.QPushButton("Stop");arm=QtWidgets.QPushButton("Re-arm trigger");manual=QtWidgets.QPushButton("Manual trigger");impulse=QtWidgets.QPushButton("Inject impulse")
+    for b in (start,stop,arm,manual,impulse):buttons.addWidget(b)
     layout.addLayout(buttons);status=QtWidgets.QLabel("Idle");status.setWordWrap(True);layout.addWidget(status)
     state={"server":None,"thread":None}
     def begin():
@@ -24,10 +24,11 @@ def gui(args):
         if state["server"]:state["server"].stop()
     def tick():
         s=state["server"];running=bool(state["thread"] and state["thread"].is_alive())
-        start.setEnabled(not running);stop.setEnabled(running);arm.setEnabled(running);manual.setEnabled(running)
+        start.setEnabled(not running);stop.setEnabled(running);arm.setEnabled(running);manual.setEnabled(running);impulse.setEnabled(running)
         for control in (host,port,ch,trigger,threshold,polarity):control.setEnabled(not running)
         if s:status.setText(f"{s.status} | {s.host}:{s.port} | {s.sent:,} blocks | {s.channels*FS*4/1e6:.2f} MB/s target"+(f" | {s.error}" if s.error else ""))
     start.clicked.connect(begin);stop.clicked.connect(halt);arm.clicked.connect(lambda:state["server"] and state["server"].arm.set());manual.clicked.connect(lambda:state["server"] and state["server"].manual.set())
+    impulse.clicked.connect(lambda:state["server"] and state["server"].impulse.set())
     timer=QtCore.QTimer(win);timer.timeout.connect(tick);timer.start(100);tick()
     app.aboutToQuit.connect(halt);win.show();rc=app.exec();halt()
     if state["thread"]:state["thread"].join(3)

@@ -45,6 +45,10 @@ jobs:
       - run: python tests/test_workstation_ui.py
         env:
           QT_QPA_PLATFORM: windows
+      - name: Part 1 acquisition setup and trigger tests
+        run: python tests/test_acquisition_part1.py
+        env:
+          QT_QPA_PLATFORM: windows
       - uses: actions/upload-artifact@v4
         if: always()
         with:

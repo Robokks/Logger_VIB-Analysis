@@ -1,0 +1,91 @@
+"""Part 1 setup and bounded triggered event capture, not continuous logging."""
+import csv,json,math,pathlib,uuid,datetime
+import numpy as np
+HEADER=["channel","name","direction","unit","gain","offset","enabled","sensitivity_v_per_unit"]
+def defaults():
+    return [[f"CH{i+1:03d}",f"CH{i+1:03d}","+X","g","1","0","1","1"] for i in range(160)]
+def validate(rows):
+    if len(rows)!=160:raise ValueError("Expected 160 setup rows")
+    out=[]
+    for i,row in enumerate(rows):
+        if len(row)!=8:raise ValueError(f"Invalid row {i+1}: expected 8 fields")
+        r=[str(x).strip() if x is not None else "" for x in row];r[2]=r[2].upper()
+        r[6]={"true":"1","yes":"1","false":"0","no":"0"}.get(r[6].lower(),r[6])
+        if r[0]!=f"CH{i+1:03d}" or not r[1] or not r[3] or r[2] not in ("+X","-X","+Y","-Y","+Z","-Z") or r[6] not in ("0","1"):raise ValueError(f"Invalid channel setup row {i+1}")
+        g,o,s=map(float,(r[4],r[5],r[7]))
+        if not all(math.isfinite(v) and abs(v)<=1e20 for v in (g,o,s)) or s<=0 or abs(g/s)>1e20:raise ValueError(f"Invalid calibration/sensitivity row {i+1}")
+        out.append(r)
+    return out
+def parse(rows):
+    rows=[list(r) for r in rows if any(x is not None and str(x).strip() for x in r)]
+    if not rows:raise ValueError("Empty setup")
+    h=[str(x).strip().lower() for x in rows[0]]
+    if h==HEADER[:6]:return validate([r[:6]+["1","1"] for r in rows[1:]])
+    if h!=HEADER:raise ValueError("Incorrect setup header")
+    return validate(rows[1:])
+def load(path):
+    p=pathlib.Path(path)
+    if p.stat().st_size>8*1024*1024:raise ValueError("Setup too large")
+    if p.suffix.lower()==".xlsx":
+        from openpyxl import load_workbook
+        wb=load_workbook(p,read_only=True,data_only=True)
+        try:
+            rows=list(wb.active.iter_rows(max_row=162,max_col=8,values_only=True))
+            if rows and list(rows[0][:6])==HEADER[:6] and all(v is None for v in rows[0][6:]):rows=[r[:6] for r in rows]
+            return parse(rows)
+        finally:wb.close()
+    with p.open(newline="",encoding="utf-8-sig") as f:
+        first=f.readline();f.seek(0);return parse(csv.reader(f,dialect=csv.excel_tab if "\t" in first else csv.excel))
+def save(path,rows):
+    rows=validate(rows);p=pathlib.Path(path)
+    if p.suffix.lower()==".xlsx":
+        from openpyxl import Workbook
+        wb=Workbook();ws=wb.active;ws.title="Channels";ws.append(HEADER)
+        for r in rows:ws.append(r)
+        ws.freeze_panes="C2";wb.save(p);return
+    with p.open("w",encoding="utf-8",newline="") as f:
+        w=csv.writer(f,dialect=csv.excel_tab if p.suffix.lower() in (".txt",".tsv") else csv.excel);w.writerow(HEADER);w.writerows(rows)
+class Trigger:
+    def __init__(self,mode,threshold):
+        if mode not in ("Manual","Positive","Negative","Transient") or not math.isfinite(threshold) or (mode=="Transient" and threshold<=0):raise ValueError("Invalid trigger configuration")
+        self.mode=mode;self.threshold=threshold;self.prev=None
+    def find(self,x,manual=False):
+        if self.mode=="Manual":return 0 if manual else None
+        x=np.asarray(x)
+        if self.mode=="Transient":x=np.abs(x)
+        prev=np.empty_like(x);prev[0]=x[0] if self.prev is None else self.prev;prev[1:]=x[:-1];self.prev=float(x[-1])
+        hits=np.flatnonzero((prev>self.threshold)&(x<=self.threshold) if self.mode=="Negative" else (prev<self.threshold)&(x>=self.threshold))
+        return int(hits[0]) if len(hits) else None
+class EventCapture:
+    """Short post-trigger snapshot, exact source samples, enabled channels only."""
+    def __init__(self,rows,c,fs,folder,seconds,mode,channel,threshold):
+        self.rows=validate(rows);self.ids=[i for i in range(c) if self.rows[i][6]=="1"]
+        if channel not in self.ids:raise ValueError("Trigger channel must be available and enabled")
+        if not .05<=seconds<=2:raise ValueError("Event duration must be 0.05–2 s")
+        self.fs=fs;self.channel=channel;self.target=round(fs*seconds)
+        if self.target*len(self.ids)*4>256*1024*1024:raise ValueError("Event exceeds memory limit")
+        self.folder=pathlib.Path(folder).expanduser().resolve();self.folder.mkdir(parents=True,exist_ok=True)
+        self.trigger=Trigger(mode,threshold);self.state="ARMED";self.first=None;self.run=None;self.count=0;self.path=None;self.parts=[]
+    def feed(self,raw,engineering,manual=False):
+        if self.state not in ("ARMED","CAPTURING"):return None
+        start=0;event=None
+        if self.state=="ARMED":
+            start=self.trigger.find(engineering[self.channel],manual)
+            if start is None:return None
+            self.first=raw.first+start;self.run=raw.run;self.state="CAPTURING";event=self.first
+        if raw.run!=self.run or raw.first+start!=self.first+self.count:raise ValueError("Event sample discontinuity")
+        n=min(self.target-self.count,raw.data.shape[1]-start)
+        if n:
+            self.parts.append(np.ascontiguousarray(raw.data[self.ids,start:start+n],dtype="<f4"));self.count+=n
+        if self.count==self.target:self.complete()
+        return event
+    def complete(self):
+        p=self.folder/("event_"+datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%S")+"_"+uuid.uuid4().hex[:10])
+        p.mkdir();self.path=p
+        save(p/"channels.csv",self.rows)
+        np.save(p/"voltage.npy",np.concatenate(self.parts,axis=1),allow_pickle=False)
+        meta={"format":"VIB-event-1","source":"TCP simulator","state":"COMPLETE","run":self.run,"first_sample":self.first,"sample_rate_hz":self.fs,"samples_per_channel":self.count,"channel_ids":[self.rows[i][0] for i in self.ids],"layout":"channel-major","input_unit":"V","trigger":{"mode":self.trigger.mode,"channel":self.rows[self.channel][0],"threshold_engineering":self.trigger.threshold},"setup":"channels.csv","data":"voltage.npy"}
+        (p/"event.json").write_text(json.dumps(meta,indent=2),encoding="utf-8");self.parts.clear();self.state="COMPLETE"
+    def cancel(self):
+        if self.state in ("ARMED","CAPTURING"):self.parts.clear();self.state="CANCELLED"
+    def status(self):return self.state,self.count,self.target,str(self.path or "")

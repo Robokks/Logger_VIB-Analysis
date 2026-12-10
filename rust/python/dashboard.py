@@ -9,6 +9,9 @@ from wave_tcp import receive,Continuity,NO_TRIGGER,Frame
 from analysis_modes import Sine,Shock
 from graph_properties import GraphManager,FormattedAxis
 from desktop_menu import DesktopMenus
+from acquisition_part1 import EventCapture,defaults,load,save
+from channel_setup import ChannelTable,print_setup
+import queue
 class Latest:
     def __init__(self):self.lock=threading.Lock();self.value=None;self.replaced=0
     def put(self,value):
@@ -24,8 +27,10 @@ class Receiver(QtCore.QThread):
     def __init__(self,host,port,n,overlap,window,averages,mode,dll=None,parent=None,settings=None,calibration=None):
         super().__init__(parent);self.host=host;self.port=port;self.n=n;self.overlap=overlap
         self.window=window;self.averages=averages;self.mode=mode;self.dll=dll
-        self.settings=settings or {};self.calibration=calibration;self.events=[]
+        self.settings=settings or {};self.calibration=calibration;self.events=[];self.capture=None;self.commands=queue.Queue(maxsize=8);self.capture_status=('PREVIEW',0,0,'')
         self.stop_flag=threading.Event();self.latest=Latest();self.sock=None;self.guard=threading.Lock();self.trigger=None
+    def capture_command(self,command,value=None):
+        self.commands.put_nowait((command,value))
     def stop(self):
         self.stop_flag.set()
         with self.guard:
@@ -53,12 +58,30 @@ class Receiver(QtCore.QThread):
                         gains[:,0]=[v[0] for v in self.calibration[:c]];offsets[:,0]=[v[1] for v in self.calibration[:c]]
                     count=0;start=time.monotonic()
                     while not self.stop_flag.is_set():
+                        raw=f
                         if f.trigger!=NO_TRIGGER:
                             self.trigger=f.trigger
                             self.events.append((f.run,f.trigger,f.trigger/f.fs))
                             if len(self.events)>1000:self.events.pop(0)
                         if np.any(gains!=1) or np.any(offsets!=0):
                             f=Frame(f.run,f.seq,f.first,f.trigger,f.fs,f.flags,np.ascontiguousarray(f.data*gains+offsets,dtype=np.float32))
+                        manual=False
+                        while True:
+                            try:command,value=self.commands.get_nowait()
+                            except queue.Empty:break
+                            try:
+                                if command=="arm":
+                                    if self.capture and self.capture.state in ("ARMED","CAPTURING"):raise ValueError("Event already active")
+                                    self.capture=EventCapture(c=c,fs=f.fs,**value);self.capture_status=self.capture.status()
+                                elif command=="fire":manual=True
+                                elif command=="cancel" and self.capture:self.capture.cancel();self.capture_status=self.capture.status()
+                            except (ValueError,OSError) as exc:self.capture_status=("FAULT",0,0,str(exc))
+                        if self.capture and self.capture.state in ("ARMED","CAPTURING"):
+                            try:
+                                event=self.capture.feed(raw,f.data,manual)
+                                self.capture_status=self.capture.status()
+                                if event is not None:self.trigger=event;self.events.append((f.run,event,event/f.fs));self.events=self.events[-1000:]
+                            except Exception as exc:self.capture.parts.clear();self.capture.state="FAULT";self.capture_status=("FAULT",0,0,str(exc))
                         if not engine.submit(f.first,f.data):raise RuntimeError("DSP queue full")
                         count+=1;r=engine.wait(count,3.)
                         if r["info"].stream.next_sample!=f.first+b or r["info"].stream.invalid_blocks:raise RuntimeError("DSP sample continuity failure")
@@ -71,6 +94,7 @@ class Receiver(QtCore.QThread):
         except Exception as exc:
             if not self.stop_flag.is_set():self.failure.emit(str(exc))
         finally:
+            if self.capture and self.capture.state in ('ARMED','CAPTURING'):self.capture.cancel();self.capture_status=self.capture.status()
             with self.guard:self.sock=None
 class Dashboard(QtWidgets.QMainWindow):
     PAGES=["Live monitor","Random / FRF","Swept sine","Transient / SRS","Acquisition setup","Channel setup","Diagnostics"]
@@ -410,48 +434,78 @@ class Dashboard(QtWidgets.QMainWindow):
         row.addWidget(self.sine_group,1)
         self.shock_group=QtWidgets.QGroupBox("Transient capture / SRS");sh=QtWidgets.QFormLayout(self.shock_group);self.damping=self.spin(1,99,5,1);self.shock_lo=self.spin(1,19999,100,1);self.shock_hi=self.spin(2,20000,10000,1);self.div=QtWidgets.QComboBox();self.div.addItems(["1","3","6","12","24"]);self.div.setCurrentText("6");self.duration=self.spin(.05,5,.2,2)
         for k,v in [("Damping (%)",self.damping),("Min frequency (Hz)",self.shock_lo),("Max frequency (Hz)",self.shock_hi),("Bands per octave",self.div),("Post-trigger seconds",self.duration)]:sh.addRow(k,v)
-        row.addWidget(self.shock_group,1);l.addStretch()
+        row.addWidget(self.shock_group,1);self.make_event_setup(l);l.addStretch()
         self.setup_controls=[self.host,self.port,self.analysis,self.fft,self.overlap,self.window,self.avg,self.mode,self.reference,self.sine_lo,self.sine_hi,self.sine_band,self.sine_band_mode,self.damping,self.shock_lo,self.shock_hi,self.div,self.duration]
         self.mode_changed(self.analysis.currentText())
+    def make_event_setup(self,l):
+        g=QtWidgets.QGroupBox("Pre-test verification and triggered event");f=QtWidgets.QFormLayout(g)
+        self.event_folder=QtWidgets.QLineEdit(str(pathlib.Path.home()/"VibrationEvents"));browse=QtWidgets.QPushButton("Browse…");row=QtWidgets.QHBoxLayout();row.addWidget(self.event_folder,1);row.addWidget(browse);f.addRow("Event folder",row)
+        browse.clicked.connect(self.browse_event);self.event_seconds=self.spin(.05,2,.2,2);self.event_mode=QtWidgets.QComboBox();self.event_mode.addItems(["Manual","Positive","Negative","Transient"]);self.event_channel=self.spin(1,160,1);self.event_threshold=self.spin(-1000000,1000000,5,3)
+        for k,v in [("Event duration (s)",self.event_seconds),("Trigger mode",self.event_mode),("Trigger channel",self.event_channel),("Threshold (engineering units)",self.event_threshold)]:f.addRow(k,v)
+        hint=QtWidgets.QLabel("Connect for preview of all source channels. Enable event channels in Channel setup. Arm, then F6 or mouse for manual; threshold modes wait for a crossing. Short post-trigger snapshots only.");hint.setWordWrap(True);f.addRow(hint)
+        row=QtWidgets.QHBoxLayout();self.verify_btn=QtWidgets.QPushButton("Verify all channels");self.arm_btn=QtWidgets.QPushButton("Arm event");self.fire_btn=QtWidgets.QPushButton("Trigger (F6)");self.cancel_btn=QtWidgets.QPushButton("Cancel event")
+        for b in (self.verify_btn,self.arm_btn,self.fire_btn,self.cancel_btn):row.addWidget(b)
+        f.addRow(row);self.event_status=QtWidgets.QLabel("PREVIEW");self.event_status.setWordWrap(True);f.addRow("Status",self.event_status);l.addWidget(g)
+        self.event_fields=[self.event_folder,browse,self.event_seconds,self.event_mode,self.event_channel,self.event_threshold]
+        self.verify_btn.clicked.connect(self.verify_all);self.arm_btn.clicked.connect(self.arm_event);self.fire_btn.clicked.connect(self.fire_event);self.cancel_btn.clicked.connect(self.cancel_event)
+    def browse_event(self):
+        p=QtWidgets.QFileDialog.getExistingDirectory(self,"Event folder",self.event_folder.text())
+        if p:self.event_folder.setText(p)
+    def verify_all(self):
+        self.nav.setCurrentIndex(0);self.set_all(True);self.grid_domain.setCurrentText("Time waveform");self.grid_size.setCurrentText("16");self.layout_mode.setCurrentText("Grid");self.freeze.setChecked(False)
+        self.note.setText("Preview all source channels — no event armed.")
+    def arm_event(self):
+        if not self.worker or not self.worker.isRunning() or self.state.text()!="CONNECTED" or self.frame is None:return
+        try:
+            rows=self.channel_rows();ch=self.event_channel.value()-1
+            if ch>=self.frame[0].data.shape[0] or rows[ch][6]!="1":raise ValueError("Trigger channel must be available and enabled")
+            if not self.event_folder.text().strip():raise ValueError("Select an event folder")
+            self.worker.capture_command("arm",dict(rows=rows,folder=self.event_folder.text(),seconds=self.event_seconds.value(),mode=self.event_mode.currentText(),channel=ch,threshold=self.event_threshold.value()))
+            self.arm_btn.setEnabled(False)
+        except (ValueError,queue.Full) as exc:self.note.setText(str(exc))
+    def fire_event(self):
+        if self.worker and self.worker.capture_status[0]=="ARMED" and self.event_mode.currentText()=="Manual":
+            try:self.worker.capture_command("fire")
+            except queue.Full:self.note.setText("Event command queue full")
+    def cancel_event(self):
+        if self.worker:
+            try:self.worker.capture_command("cancel")
+            except queue.Full:self.note.setText("Event command queue full")
+    def update_event(self):
+        state,n,target,path=self.worker.capture_status if self.worker else ("PREVIEW",0,0,"")
+        active=state in ("ARMED","CAPTURING");connected=bool(self.worker and self.worker.isRunning() and self.state.text()=="CONNECTED")
+        self.event_status.setText(f"{state} | {n:,}/{target:,} samples/ch | {path}")
+        self.verify_btn.setEnabled(connected);self.arm_btn.setEnabled(connected and not active);self.fire_btn.setEnabled(connected and state=="ARMED" and self.event_mode.currentText()=="Manual");self.cancel_btn.setEnabled(connected and active)
+        for field in self.event_fields:field.setEnabled(not active)
+        if hasattr(self,"menus"):
+            for key,b in (("verify",self.verify_btn),("arm_event",self.arm_btn),("fire_event",self.fire_btn),("cancel_event",self.cancel_btn)):self.menus.actions[key].setEnabled(b.isEnabled())
     def mode_changed(self,mode):
         self.sine_group.setVisible(mode=="Swept sine");self.shock_group.setVisible(mode=="Transient / SRS")
         self.reference.setEnabled(mode!="Live / FFT")
         if mode=="Random / FRF" and self.mode.currentIndex()==2:self.mode.setCurrentIndex(0)
     def make_channels(self):
-        l=self.page();lab=QtWidgets.QLabel("Configure channel labels, direction, engineering unit, gain and offset before connection. Engineering value = input × gain + offset. Simulator triggers are evaluated before workstation calibration.");lab.setWordWrap(True);l.addWidget(lab)
-        bar=QtWidgets.QHBoxLayout();self.save_channels=QtWidgets.QPushButton("Export channel CSV");self.load_channels=QtWidgets.QPushButton("Import channel CSV");bar.addWidget(self.load_channels);bar.addWidget(self.save_channels);bar.addStretch();l.addLayout(bar)
-        self.config=self.table_widget(["Channel","Name","Direction","Unit","Gain","Offset"]);self.config.setEditTriggers(QtWidgets.QAbstractItemView.EditTrigger.DoubleClicked|QtWidgets.QAbstractItemView.EditTrigger.EditKeyPressed);self.config.setRowCount(160)
-        for i in range(160):
-            for j,value in enumerate([f"CH{i+1:03d}",f"CH{i+1:03d}","+X","g","1","0"]):
-                item=QtWidgets.QTableWidgetItem(value)
-                if j==0:item.setFlags(item.flags()&~QtCore.Qt.ItemFlag.ItemIsEditable)
-                self.config.setItem(i,j,item)
-        l.addWidget(self.config,1);self.save_channels.clicked.connect(self.channel_export);self.load_channels.clicked.connect(self.channel_import)
+        l=self.page();lab=QtWidgets.QLabel("Engineering = voltage × calibration factor / sensitivity (V/unit) + offset. Enable selects captured channels; live preview includes every available source channel. Direction is metadata.");lab.setWordWrap(True);l.addWidget(lab)
+        bar=QtWidgets.QHBoxLayout();self.save_channels=QtWidgets.QPushButton("Save setup");self.load_channels=QtWidgets.QPushButton("Recall / import");self.print_channels=QtWidgets.QPushButton("Print setup");self.enable_all=QtWidgets.QPushButton("Enable all");self.enable_none=QtWidgets.QPushButton("Disable all")
+        for b in (self.load_channels,self.save_channels,self.print_channels,self.enable_all,self.enable_none):bar.addWidget(b)
+        bar.addStretch();l.addLayout(bar)
+        self.config=ChannelTable(160,8);self.config.setHorizontalHeaderLabels(["Channel","Name","Direction","Unit","Calibration factor","Offset","Enable","Sensitivity (V/unit)"]);self.config.verticalHeader().hide();self.config.setAlternatingRowColors(True);self.config.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.ExtendedSelection);self.config.horizontalHeader().setSectionResizeMode(QtWidgets.QHeaderView.ResizeMode.Stretch);self.config.put(defaults());self.config.error.connect(lambda msg:self.note.setText(msg));l.addWidget(self.config,1)
+        self.save_channels.clicked.connect(self.channel_export);self.load_channels.clicked.connect(self.channel_import);self.print_channels.clicked.connect(self.channel_print);self.enable_all.clicked.connect(lambda:self.enable_channels(True));self.enable_none.clicked.connect(lambda:self.enable_channels(False))
+    def enable_channels(self,enabled):
+        for i in range(160):self.config.item(i,6).setCheckState(QtCore.Qt.CheckState.Checked if enabled else QtCore.Qt.CheckState.Unchecked)
+    def channel_rows(self):return self.config.rows()
     def channel_export(self):
-        path,_=QtWidgets.QFileDialog.getSaveFileName(self,"Save channel configuration","channels.csv","CSV (*.csv)")
+        path,_=QtWidgets.QFileDialog.getSaveFileName(self,"Save setup","channels.csv","CSV (*.csv);;Excel (*.xlsx);;ASCII tab-separated (*.txt *.tsv)")
         if path:
-            try:
-                with open(path,"w",newline="",encoding="utf-8") as f:
-                    wr=csv.writer(f);wr.writerow(["channel","name","direction","unit","gain","offset"]);wr.writerows(self.channel_rows())
-            except (OSError,ValueError) as e:self.note.setText(str(e))
-    def channel_rows(self):
-        rows=[[self.config.item(i,j).text() for j in range(6)] for i in range(160)]
-        for i,r in enumerate(rows):
-            if r[0]!=f"CH{i+1:03d}" or not r[1].strip() or r[2] not in ("+X","-X","+Y","-Y","+Z","-Z") or not r[3].strip() or not all(np.isfinite(float(v)) and abs(float(v))<=1e20 for v in r[4:]):raise ValueError(f"Invalid channel configuration row {i+1}")
-        return rows
+            try:save(path,self.channel_rows());self.note.setText("Setup saved.")
+            except Exception as e:self.note.setText(str(e))
     def channel_import(self):
-        path,_=QtWidgets.QFileDialog.getOpenFileName(self,"Load channel configuration","","CSV (*.csv)")
-        if not path:return
-        try:
-            with open(path,newline="",encoding="utf-8-sig") as f:rows=list(csv.reader(f))
-            if rows[0]!=["channel","name","direction","unit","gain","offset"] or len(rows)!=161:raise ValueError("Expected exported 160-channel CSV")
-            rows=rows[1:]
-            for i,r in enumerate(rows):
-                if len(r)!=6 or r[0]!=f"CH{i+1:03d}" or not r[1].strip() or r[2] not in ("+X","-X","+Y","-Y","+Z","-Z") or not r[3].strip() or not all(np.isfinite(float(v)) and abs(float(v))<=1e20 for v in r[4:]):raise ValueError(f"Invalid channel row {i+1}")
-            for i,r in enumerate(rows):
-                for j,v in enumerate(r[1:],1):self.config.item(i,j).setText(v)
-            self.note.setText("Channel configuration imported.")
-        except (OSError,ValueError,IndexError) as e:self.note.setText(str(e))
+        path,_=QtWidgets.QFileDialog.getOpenFileName(self,"Recall setup","","Channel setup (*.csv *.xlsx *.txt *.tsv)")
+        if path:
+            try:self.config.put(load(path));self.note.setText("Setup loaded.")
+            except Exception as e:self.note.setText(str(e))
+    def channel_print(self):
+        try:print_setup(self.channel_rows(),self)
+        except (OSError,ValueError) as e:self.note.setText(str(e))
     def make_diagnostics(self):
         l=self.page();g=QtWidgets.QGroupBox("Stream health");f=QtWidgets.QFormLayout(g);self.diag={}
         for k in ("Run","Sequence","First sample","Next sample","DSP blocks","Missing samples","Invalid blocks","Display frames replaced","Observed payload rate","Current analysis"):
@@ -460,10 +514,11 @@ class Dashboard(QtWidgets.QMainWindow):
     def buttons(self,running):
         self.connect_btn.setEnabled(not running);self.disconnect_btn.setEnabled(running)
         for w in self.setup_controls:w.setEnabled(not running)
-        self.config.setEnabled(not running);self.load_channels.setEnabled(not running)
+        self.config.setEnabled(not running);self.load_channels.setEnabled(not running);self.enable_all.setEnabled(not running);self.enable_none.setEnabled(not running)
         self.export_btn.setEnabled(self.displayed is not None);self.export_action.setEnabled(self.export_btn.isEnabled())
         if hasattr(self,"menus"):self.menus.sync(running)
         if not running:self.mode_changed(self.analysis.currentText())
+        self.update_event()
     def connect_source(self):
         if self.worker and self.worker.isRunning():return
         try:
@@ -471,7 +526,7 @@ class Dashboard(QtWidgets.QMainWindow):
             if settings["analysis"]=="Random / FRF" and self.mode.currentIndex()==2:raise ValueError("FRF requires linear or exponential averaging")
             if settings["analysis"]=="Swept sine" and self.sine_lo.value()>=self.sine_hi.value():raise ValueError("Sine frequency range is invalid")
             if settings["analysis"]=="Transient / SRS" and self.shock_lo.value()>=self.shock_hi.value():raise ValueError("SRS frequency range is invalid")
-            cal=[(float(r[4]),float(r[5])) for r in rows]
+            cal=[(float(r[4])/float(r[7]),float(r[5])) for r in rows]
         except ValueError as exc:self.note.setText(str(exc));return
         if self.worker:self.worker.deleteLater()
         self.names=[r[1] for r in rows];self.units=[r[3] for r in rows];self.frame=None;self.displayed=None;self.fault=False;self.sine_history=[];self.last_sine=None;self.event_table.setRowCount(0);self.freeze.setChecked(False)
@@ -518,6 +573,7 @@ class Dashboard(QtWidgets.QMainWindow):
         suffix=f" | {self.spectrum_values(np.array([v]))[0]:.2f} dB" if self.db.isChecked() else ""
         self.cursor_value.setText(f"CH{c+1:03d}  •  {r['frequency'][k]:,.2f} Hz  |  {v:.5g} {self.units[c]}"+suffix)
     def tick(self):
+        self.update_event()
         if not self.worker:return
         value=self.worker.latest.take()
         if value is not None:self.frame=value

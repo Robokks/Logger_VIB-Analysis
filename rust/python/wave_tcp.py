@@ -55,7 +55,7 @@ class Server:
         if not 1<=channels<=160 or not 0<=trigger_channel<channels or not np.isfinite(threshold):raise ValueError("Invalid simulator settings")
         self.host=host;self.port=port;self.channels=channels;self.dll=dll;self.limit=limit
         self.threshold=threshold;self.trigger_channel=trigger_channel;self.falling=falling
-        self.stop_event=threading.Event();self.ready=threading.Event();self.arm=threading.Event();self.manual=threading.Event()
+        self.stop_event=threading.Event();self.ready=threading.Event();self.arm=threading.Event();self.manual=threading.Event();self.impulse=threading.Event()
         self.error=None;self.status="Idle";self.sent=0;self.run_id=0
     def stop(self):self.stop_event.set()
     def serve(self):
@@ -90,6 +90,7 @@ class Server:
                 manual=self.manual.is_set()
                 if manual:self.manual.clear()
                 x,m=sim.generate(BLOCK)
+                if self.impulse.is_set():self.impulse.clear();x[self.trigger_channel,BLOCK//2:BLOCK//2+8]+=20.
                 trigger=int(m.trigger_sample);flags=int(m.flags)
                 if manual:trigger=int(m.first_sample);flags|=1
                 h,p=encode(Frame(self.run_id,i,int(m.first_sample),trigger,FS,flags,x))

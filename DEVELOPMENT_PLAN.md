@@ -82,3 +82,6 @@ UI review revision: startup legend crash reproduced in runs 71/72; fix, top-tab 
 Desktop menu, graph properties and layout JSON added on same branch; duplicate legacy method definitions removed. Windows CI pending.
 
 UI compact-layout follow-up on feature/das-workstation-ui: previous commit 274a44b passed Windows runs 79/80; reset grid stretches, compact toolbar, resizable channel readings panel and geometry regression. New CI pending; no hardware test claim.
+
+## Part 1 — acquisition setup review branch
+Base 804548a (feature/das-workstation-ui), branch feature/part-01-acquisition. Channel enable for short event capture, sensitivity conversion, spreadsheet save/recall/copy/print, all-channel verification, workstation triggers. Existing analysis pages retained. See rust/docs/PART1_ACQUISITION.md. Windows test results pending; do not merge. Parts 2–7 not started.
