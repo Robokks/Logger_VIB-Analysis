@@ -21,11 +21,12 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install numpy
       - run: python tests/python_dll_test.py
+      - run: python tests/test_sine_dll.py
       - uses: actions/upload-artifact@v4
         with:
           name: vibration-engine-windows-x64
           path: |
             rust/target/release/vibration_engine.dll
             rust/include/*.h
-            rust/tests/python_dll_test.py
+            rust/tests/*.py
           if-no-files-found: error
