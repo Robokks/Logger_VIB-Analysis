@@ -397,3 +397,5 @@ pub mod shock;
 pub mod octave;
 
 pub mod filters;
+
+pub mod math;
