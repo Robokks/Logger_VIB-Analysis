@@ -1,5 +1,5 @@
 """Recorded waveform analysis and reprocessing workbench; uses read-only source files."""
-from PySide6 import QtWidgets
+from PySide6 import QtWidgets,QtCore
 import numpy as np
 from run_review import RunReview
 from offline_sine import sine_result,concat_sine
@@ -7,6 +7,8 @@ from offline_random import random_result,products
 from offline_transient import transient_result,srs_products
 from math_workbench import operate,user_routine
 from run_data import export_series
+from display_workbench import batch_sine_report
+from spectral_review import spectral_statistics,waterfall_data
 class OfflineReview(RunReview):
     def __init__(self,owner):
         super().__init__(owner);self.setWindowTitle("Offline analysis / recorded runs")
@@ -14,20 +16,26 @@ class OfflineReview(RunReview):
         box=QtWidgets.QWidget();form=QtWidgets.QGridLayout(box);self.analysis_tabs.addTab(box,"Swept sine")
         self.ref=QtWidgets.QComboBox();self.ref.setEditable(True);self.ref.addItems([f"CH{i+1:03d}" for i in range(160)])
         self.target=self.number(0,204800,0);self.lp=self.number(0,100000,0);self.lo_s=self.number(1,20000,500);self.hi_s=self.number(2,25000,2000);self.band=self.number(.1,10000,40)
-        self.bandmode=QtWidgets.QComboBox();self.bandmode.addItems(["Fixed Hz","Percent"])
+        self.sine_selected=None;self.bandmode=QtWidgets.QComboBox();self.bandmode.addItems(["Fixed Hz","Percent"])
         common=QtWidgets.QHBoxLayout();self.layout().insertLayout(2,common)
         for label,widget in [("Reference",self.ref),("Rate (0=source)",self.target),("LP Hz (0=off)",self.lp)]:common.addWidget(QtWidgets.QLabel(label));common.addWidget(widget)
         controls=[("Min Hz",self.lo_s),("Max Hz",self.hi_s),("Bandwidth",self.band),("Band mode",self.bandmode)]
         for i,(label,widget) in enumerate(controls):form.addWidget(QtWidgets.QLabel(label),0,i);form.addWidget(widget,1,i)
         go=QtWidgets.QPushButton("Analyze / concatenate selected runs");go.clicked.connect(self.sine);form.addWidget(go,2,0,1,4)
         self.processed=[];export=QtWidgets.QPushButton("Export processed data");export.clicked.connect(self.export_processed);form.addWidget(export,2,4,1,3)
+        for i,(label,fn) in enumerate([("Select sine channels…",self.select_sine_channels),("Batch sine PDF…",lambda:self.sine_batch(True)),("Batch sine print…",lambda:self.sine_batch(False))]):
+            b=QtWidgets.QPushButton(label);b.clicked.connect(fn);form.addWidget(b,3,i*2,1,2)
         random=QtWidgets.QWidget();rf=QtWidgets.QGridLayout(random);self.analysis_tabs.addTab(random,"Random / spectral")
         self.lines=self.number(100,16384,1024);self.lines.setDecimals(0);self.averages=self.number(1,1000,1);self.averages.setDecimals(0);self.overlap=self.number(0,90,0)
         self.random_window=QtWidgets.QComboBox();self.random_window.addItems(["Rectangular","Hann","Blackman","Exponential","Kaiser-Bessel"]);self.random_window.setCurrentIndex(1)
         self.random_avg=QtWidgets.QComboBox();self.random_avg.addItems(["Linear","Exponential","Peak hold"])
         self.octave=QtWidgets.QComboBox();self.octave.addItems(["1","3","6","12","24"])
         for i,(label,widget) in enumerate([("Spectral lines",self.lines),("Averages",self.averages),("Overlap %",self.overlap),("Window",self.random_window),("Average",self.random_avg),("Bands/octave",self.octave)]):rf.addWidget(QtWidgets.QLabel(label),0,i);rf.addWidget(widget,1,i)
-        b=QtWidgets.QPushButton("Analyze random");b.clicked.connect(self.random);rf.addWidget(b,2,0,1,3)
+        b=QtWidgets.QPushButton("Analyze random");b.clicked.connect(self.random);rf.addWidget(b,2,0,1,2)
+        self.rms_low=self.number(0,102400,0);self.rms_high=self.number(1,102400,10000)
+        rf.addWidget(QtWidgets.QLabel("RMS band (Hz)"),2,2);rf.addWidget(self.rms_low,2,3);rf.addWidget(self.rms_high,2,4)
+        b=QtWidgets.QPushButton("Recorded waterfall");b.clicked.connect(self.waterfall);rf.addWidget(b,3,0,1,3)
+        self.rms_readout=QtWidgets.QLabel("Band RMS: —");self.rms_readout.setWordWrap(True);rf.addWidget(self.rms_readout,3,3,1,3)
         shock=QtWidgets.QWidget();sf=QtWidgets.QGridLayout(shock);self.analysis_tabs.addTab(shock,"Transient / SRS")
         self.srs_damp=self.number(1,99,5);self.srs_lo=self.number(1,19999,100);self.srs_hi=self.number(2,20000,10000);self.srs_div=QtWidgets.QComboBox();self.srs_div.addItems(["1","3","6","12","24"]);self.srs_div.setCurrentText("6")
         self.hp=self.number(0,100000,0);self.dc=QtWidgets.QCheckBox("Remove DC");self.trend=QtWidgets.QCheckBox("Remove trend")
@@ -120,10 +128,26 @@ class OfflineReview(RunReview):
             for r in self.runs:
                 z=random_result(self.wave_pair(r),r.fs,int(self.lines.value()),int(self.averages.value()),self.random_avg.currentIndex(),self.overlap.value(),self.random_window.currentIndex(),self.target.value(),self.lp.value(),self.owner.dll)
                 p=products(z,1,int(self.octave.currentText()),self.owner.dll)
+                hz,rms,minimum,maximum,brms,windows=spectral_statistics(z["wave"][1],z["fs"],2*int(self.lines.value()),self.overlap.value(),self.random_window.currentIndex(),self.rms_low.value(),self.rms_high.value())
+                title=self.add_plot(r.path.name+" Frequency-bin RMS / min / max",[("RMS",hz,rms),("Minimum",hz,minimum),("Maximum",hz,maximum)])
+                unit=r.rows[self.channel.currentText()][3]
+                self.processed.extend((r.path.name+" "+k,hz,v,unit) for k,v in [("Bin RMS",rms),("Bin minimum",minimum),("Bin maximum",maximum)])
+                self.rms_readout.setText(f"{r.path.name} | {self.rms_low.value():g}–{self.rms_high.value():g} Hz RMS = {brms:.7g} {unit} ({windows} windows)")
+                self.processed.append((r.path.name+" Band RMS",np.array([(self.rms_low.value()+self.rms_high.value())/2]),np.array([brms]),unit))
                 for name,x,y,unit in p:
                     label=r.path.name+" "+name;self.processed.append((label,x,y,unit));self.add_plot(label,[(name,x,np.abs(y) if np.iscomplexobj(y) else y)])
                     if name=="FRF H1":self.add_plot(label+" Nyquist",[("H1",y.real,y.imag)])
-            self.refresh_series();self.info.setText("Random results ready. Peak hold does not produce reference cross estimates.")
+            self.refresh_series();self.pick.setCurrentText(title);self.info.setText("Random results ready. RMS/min/max use all complete windows, independently of DLL averaging.")
+        except Exception as e:self.fail(e)
+    def waterfall(self):
+        try:
+            if not self.runs:raise ValueError("Select recorded runs")
+            from offline_sine import prepare_wave
+            for r in self.runs:
+                start=round(self.start.value()*r.fs);_,y=r.extract(self.channel.currentText(),start,min(2_000_000,max(1,round(self.seconds.value()*r.fs))))
+                z,fs=prepare_wave(y[None,:],r.fs,self.target.value(),self.lp.value())
+                t,h,a=waterfall_data(z[0],fs,2*int(self.lines.value()),self.overlap.value(),self.random_window.currentIndex(),start/r.fs);self.add_waterfall(r.path.name+" Recorded waterfall (dB re 1 unit²/bin)",t,h,a)
+            self.info.setText("Recorded waterfall ready; use Print/PDF selected or all. Up to 256 evenly spaced FFT windows.")
         except Exception as e:self.fail(e)
     def number(self,lo,hi,v):
         n=QtWidgets.QDoubleSpinBox();n.setRange(lo,hi);n.setDecimals(2);n.setValue(v);return n
@@ -135,6 +159,37 @@ class OfflineReview(RunReview):
             out=self.derived[2]
             if np.iscomplexobj(out) or len(out)!=len(ref):raise ValueError('Sine/random re-analysis requires real equal-length reference and derived signal')
         return np.stack([ref,out])
+    def sine_channels(self):
+        ids=sorted({ch for r in self.runs for ch in r.ids})
+        return ids if self.all_channels.isChecked() else [ch for ch in (self.sine_selected if self.sine_selected is not None else [self.channel.currentText()]) if ch in ids]
+    def select_sine_channels(self):
+        ids=sorted({ch for r in self.runs for ch in r.ids})
+        if not ids:self.fail("Add recorded runs first");return
+        dialog=QtWidgets.QDialog(self);dialog.setWindowTitle("Select recorded sine channels");l=QtWidgets.QVBoxLayout(dialog);items=QtWidgets.QListWidget();l.addWidget(items)
+        for ch in ids:
+            item=QtWidgets.QListWidgetItem(ch);item.setCheckState(QtCore.Qt.CheckState.Checked if ch in self.sine_channels() else QtCore.Qt.CheckState.Unchecked);items.addItem(item)
+        b=QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Ok|QtWidgets.QDialogButtonBox.StandardButton.Cancel);l.addWidget(b);b.accepted.connect(dialog.accept);b.rejected.connect(dialog.reject)
+        if dialog.exec():
+            self.sine_selected=[items.item(i).text() for i in range(items.count()) if items.item(i).checkState()==QtCore.Qt.CheckState.Checked];self.all_channels.setChecked(False);self.info.setText(f"{len(self.sine_selected)} channels selected for batch sine reports")
+    def sine_pages(self):
+        ids=self.sine_channels()
+        if not ids:raise ValueError("No recorded channels selected")
+        for ch in ids:
+            results=[]
+            for r in self.runs:
+                if ch not in r.ids:continue
+                start=round(self.start.value()*r.fs);n=min(2_000_000,max(1,round(self.seconds.value()*r.fs)))
+                _,ref=r.extract(self.ref.currentText(),start,n);_,out=r.extract(ch,start,n)
+                results.append(sine_result(np.stack([ref,out]),r.fs,self.lo_s.value(),self.hi_s.value(),self.band.value(),self.bandmode.currentIndex(),self.target.value(),self.lp.value(),self.owner.dll))
+            f,a=concat_sine(results);yield ch+f" — {len(results)} recorded runs",f,a[:,1]
+    def sine_batch(self,pdf=True,path=None):
+        try:
+            if not self.runs or not self.sine_channels():raise ValueError("Select recorded channels first")
+            if pdf and not path:
+                path,_=QtWidgets.QFileDialog.getSaveFileName(self,"Batch swept sine report","sine-batch.pdf","PDF (*.pdf)")
+                if not path:return
+            count=batch_sine_report(self.sine_pages(),path,self);self.info.setText(f"Swept sine batch: {count} channel pages");return count
+        except Exception as e:self.fail(e);return 0
     def sine(self):
         try:
             results=[sine_result(self.wave_pair(r),r.fs,self.lo_s.value(),self.hi_s.value(),self.band.value(),self.bandmode.currentIndex(),self.target.value(),self.lp.value(),self.owner.dll) for r in self.runs]

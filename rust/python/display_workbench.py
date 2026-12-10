@@ -196,3 +196,29 @@ class Waterfall(QtWidgets.QDialog):
         if f.seq==self.last:return
         self.last=f.seq;self.rows.append(a[c].copy());self.rows=self.rows[-100:]
         self.image.setImage(np.asarray(self.rows).T,autoLevels=True,autoRange=False);self.label.setText(f"CH{c+1:03d} | frequency bins (Δf {r['frequency'][1]:g} Hz) × latest {len(self.rows)} displayed spectra")
+
+def batch_sine_report(pages,pdf=None,parent=None):
+    """One page per selected recorded channel; render only one plot at a time."""
+    printer=QtPrintSupport.QPrinter(QtPrintSupport.QPrinter.PrinterMode.HighResolution)
+    printer.setPageOrientation(QtGui.QPageLayout.Orientation.Landscape)
+    if pdf:printer.setOutputFormat(QtPrintSupport.QPrinter.OutputFormat.PdfFormat);printer.setOutputFileName(str(pdf))
+    elif QtPrintSupport.QPrintDialog(printer,parent).exec()!=QtWidgets.QDialog.DialogCode.Accepted:return 0
+    painter=QtGui.QPainter()
+    if not painter.begin(printer):raise OSError("Unable to open report printer")
+    count=0
+    try:
+        for title,f,ch in pages:
+            if count and not printer.newPage():raise OSError("Unable to add report page")
+            rect=printer.pageRect(QtPrintSupport.QPrinter.Unit.DevicePixel);painter.save();painter.translate(rect.left(),rect.top());painter.scale(rect.width()/1200,rect.height()/800)
+            painter.setFont(QtGui.QFont("Segoe UI",12));painter.setPen(QtGui.QColor("#12263e"));painter.drawText(QtCore.QRectF(24,6,1152,45),QtCore.Qt.AlignmentFlag.AlignLeft,title)
+            for i,(label,keys) in enumerate([("Filtered and overall RMS",("fundamental_rms","broadband_rms")),("Relative phase (rad)",("phase_rad",)),("Transmissibility",("transmissibility",))]):
+                plot=pg.PlotWidget(background="w");plot.resize(1100,230);plot.setTitle(label);plot.setLabel("bottom","Frequency",units="Hz");plot.addLegend();plot.showGrid(x=True,y=True)
+                try:
+                    for j,k in enumerate(keys):plot.plot(f,ch[k],name=k,pen=pg.intColor(j,max(2,len(keys))))
+                    plot.plotItem.vb.autoRange();im=QtGui.QImage.fromData(image_bytes(plot),"PNG")
+                    if im.isNull():raise OSError("Unable to render report graph")
+                    painter.drawImage(QtCore.QRectF(35,48+i*245,1130,235),im)
+                finally:plot.close();plot.deleteLater()
+            painter.restore();count+=1
+    finally:painter.end()
+    return count

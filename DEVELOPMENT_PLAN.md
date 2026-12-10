@@ -111,3 +111,5 @@ Live transient follow-up: selectable SRS components, tolerance overlays, optiona
 Part 3 software diagnostics follow-up: last-block signal/clipping/flatline/nonfinite checks, explicit operator-defined group capture isolation, setup file flush before raw recording, uncheckpointed row count and short abrupt-process-exit recovery test. Physical module isolation, NI self-test/calibration and sudden electrical power-off remain unverified.
 
 UFF 58B fix: pyUFF 2.5.8 binary overwrite path truncates its own output. Write using append mode in a new temporary file, validate read-back of datasets and numeric values, then atomically replace destination. Windows roundtrip regression pending.
+
+Offline review fixes requested on e63d088: dedicated math cutoff controls and complex processed-series math, RMS/min/max per frequency bin plus band RMS, recorded waterfall PDF, batch swept sine PDF/print, cursor and offline-only plot selection. New Windows regression pending. No merge or endurance run.

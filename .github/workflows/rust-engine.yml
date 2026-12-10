@@ -51,6 +51,11 @@ jobs:
         run: python tests/test_integrated_workbench.py
         env:
           QT_QPA_PLATFORM: windows
+      - name: Offline review seven-item regression
+        if: ${{ !cancelled() && steps.syntax.outcome == 'success' }}
+        run: python tests/test_offline_review_fixes.py
+        env:
+          QT_QPA_PLATFORM: windows
       - run: python tests/test_part7_math.py
       - run: python tests/test_live_srs_preprocessing.py
       - run: python tests/test_part6_transient.py
