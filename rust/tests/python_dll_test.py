@@ -78,4 +78,72 @@ class TestDLL(unittest.TestCase):
     def test_bad_config(self):
         self.assertFalse(create(161,102400.,1000,500,5120,4,1,4,0))
         self.assertFalse(create(2,102400.,1000,1,5120,4,1,4,0))
+
+class CrossBin(C.Structure):
+    _fields_ = [(name,D) for name in ("csd_re","csd_im","h1_re","h1_im","h2_re","h2_im","coherence","phase_rad","spectrum_re","spectrum_im")]
+cross_create=bind("ve_cross_create",P,[U32,D,U32,U32,U32,U32,U32,U32,U32,U32])
+cross_read=bind("ve_cross_read",C.c_int32,[P,C.POINTER(MultiInfo),C.POINTER(CrossBin),SZ,DP,DP,SZ])
+def get_cross(h,c,n,blocks,expected_rc=0):
+    deadline=time.monotonic()+15
+    info=MultiInfo();bins=(CrossBin*(c*(n//2+1)))()
+    auto=np.zeros((c,n));cross=np.zeros_like(auto)
+    while time.monotonic()<deadline:
+        rc=cross_read(h,C.byref(info),bins,len(bins),auto.ctypes.data_as(DP),cross.ctypes.data_as(DP),auto.size)
+        if info.stream.processed_blocks>=blocks:
+            assert rc==expected_rc,(rc,expected_rc)
+            out=np.ctypeslib.as_array(bins).copy().reshape(c,n//2+1)
+            return info,out,auto,cross
+        assert rc in (0,-4),rc
+        time.sleep(.002)
+    raise AssertionError("Cross DSP timeout")
+
+class TestCrossDLL(unittest.TestCase):
+    def test_reference_density_frf_and_correlation(self):
+        n=1024;fs=102400.;segments=12
+        rng=np.random.default_rng(834)
+        ref=rng.normal(size=(segments,n))
+        x=np.stack([2.5*np.roll(ref,7,axis=1),ref,rng.normal(size=(segments,n)),np.zeros_like(ref)],axis=0)
+        x=x.astype(np.float32)
+        h=cross_create(4,fs,n,n,n,4,0,segments,0,1)
+        self.assertTrue(h)
+        try:
+            for j in range(segments):
+                b=np.ascontiguousarray(x[:,j,:])
+                self.assertEqual(submit(h,j*n,n,b.ctypes.data_as(FP),b.size),0)
+                info,out,a,c=get_cross(h,4,n,j+1)
+            f=np.fft.rfft(x.astype(float),axis=-1)
+            factors=np.full(n//2+1,2.); factors[[0,-1]]=1
+            scale=factors/(fs*n)
+            p=(abs(f)**2).mean(axis=1)*scale
+            g=(f[1].conj()[None,:,:]*f).mean(axis=1)*scale
+            observed=out["csd_re"]+1j*out["csd_im"]
+            np.testing.assert_allclose(observed,g,rtol=1e-10,atol=1e-13)
+            np.testing.assert_allclose(out["h1_re"][:3]+1j*out["h1_im"][:3],g[:3]/p[1],rtol=1e-10,atol=1e-11)
+            np.testing.assert_allclose(out["h2_re"][:3]+1j*out["h2_im"][:3],p[:3]/g[:3].conj(),rtol=1e-10,atol=1e-10)
+            np.testing.assert_allclose(out["coherence"][:3],abs(g[:3])**2/(p[1]*p[:3]),atol=1e-10)
+            np.testing.assert_allclose(out["coherence"][0],1.,atol=1e-10)
+            self.assertLess(out["coherence"][2].mean(),.2)
+            self.assertTrue(np.isnan(out["coherence"][3]).all())
+            self.assertTrue(np.isnan(out["h2_re"][3]).all())
+            np.testing.assert_allclose(np.exp(1j*out["phase_rad"][0]),np.exp(-2j*np.pi*np.arange(n//2+1)*7/n),atol=1e-7)
+            np.testing.assert_allclose(a,np.fft.irfft(p/factors,n=n,axis=-1)*fs,atol=1e-10)
+            np.testing.assert_allclose(c,np.fft.irfft(g/factors,n=n,axis=-1)*fs,atol=1e-10)
+            self.assertEqual(np.argmax(c[0]),7)
+            b=np.ascontiguousarray(x[:,0,:n//2])
+            self.assertEqual(submit(h,(segments+1)*n,n//2,b.ctypes.data_as(FP),b.size),0)
+            info,*_=get_cross(h,4,n,segments+1,-4)
+            self.assertEqual(info.stream.missing_samples,n)
+        finally: destroy(h)
+    def test_kaiser_window(self):
+        n=1000; rng=np.random.default_rng(9);x=rng.normal(size=(2,n)).astype(np.float32)
+        with Engine(2,n,n,n,window=4) as e:
+            e.push(0,x);info,s,a,p=e.result(1)
+            w=np.kaiser(n+1,8.6)[:-1];f=np.fft.rfft(x*w,axis=-1)
+            factors=np.full(n//2+1,2.);factors[[0,-1]]=1
+            np.testing.assert_allclose(a,abs(f)*factors/w.sum(),rtol=1e-10,atol=1e-12)
+            np.testing.assert_allclose(p,abs(f)**2*factors/(102400*(w*w).sum()),rtol=1e-10,atol=1e-13)
+    def test_invalid_reference_and_mode(self):
+        self.assertFalse(cross_create(2,102400.,1000,500,1000,4,1,4,0,2))
+        self.assertFalse(cross_create(2,102400.,1000,500,1000,4,1,4,2,0))
+
 if __name__=="__main__": unittest.main(verbosity=2)

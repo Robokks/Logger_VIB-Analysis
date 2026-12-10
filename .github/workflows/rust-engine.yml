@@ -7,11 +7,7 @@ permissions:
   contents: read
 jobs:
   build:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-2022, ubuntu-24.04]
-    runs-on: ${{ matrix.os }}
+    runs-on: windows-2022
     defaults:
       run:
         working-directory: rust
@@ -27,10 +23,9 @@ jobs:
       - run: python tests/python_dll_test.py
       - uses: actions/upload-artifact@v4
         with:
-          name: vibration-engine-${{ matrix.os }}
+          name: vibration-engine-windows-x64
           path: |
             rust/target/release/vibration_engine.dll
-            rust/target/release/libvibration_engine.so
             rust/include/*.h
             rust/tests/python_dll_test.py
           if-no-files-found: error
