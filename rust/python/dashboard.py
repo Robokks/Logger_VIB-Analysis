@@ -90,18 +90,23 @@ class Dashboard(QtWidgets.QMainWindow):
         for title,symbol in zip(self.PAGES,("wave","spectrum","sine","shock","settings","channels","health")):self.nav.addTab(self.nav_icon(symbol),title)
         outer.addWidget(self.nav)
         main=QtWidgets.QWidget();ml=QtWidgets.QVBoxLayout(main);ml.setContentsMargins(14,10,14,10);ml.setSpacing(8);outer.addWidget(main,1)
-        top=QtWidgets.QHBoxLayout();self.heading=QtWidgets.QLabel("Live monitor",objectName="heading");top.addWidget(self.heading);top.addStretch();top.addWidget(QtWidgets.QLabel("SIMULATOR  /  TCP",objectName="source"));ml.addLayout(top)
-        strip=QtWidgets.QFrame(objectName="card");metrics=QtWidgets.QHBoxLayout(strip);metrics.setContentsMargins(10,5,10,5);metrics.setSpacing(12);self.metrics={}
-        for index,name in enumerate(("Channels","Sample rate","Input rate","Blocks","Trigger sample")):
-            if index:
-                sep=QtWidgets.QFrame();sep.setFrameShape(QtWidgets.QFrame.Shape.VLine);metrics.addWidget(sep)
-            metrics.addWidget(QtWidgets.QLabel(name));lab=QtWidgets.QLabel("—");lab.setStyleSheet("font-weight:700");metrics.addWidget(lab);self.metrics[name]=lab
-        metrics.addStretch();ml.addWidget(strip)
-        self.spectrum_strip=QtWidgets.QFrame(objectName="card");sb=QtWidgets.QHBoxLayout(self.spectrum_strip);sb.setContentsMargins(10,5,10,5);sb.setSpacing(8)
-        self.range_low=self.spin(0,500000,0,1);self.range_high=self.spin(1,500000,10000,1);self.range_low.setMaximumWidth(92);self.range_high.setMaximumWidth(100)
-        self.db=QtWidgets.QCheckBox("dB");self.logfreq=QtWidgets.QCheckBox("Log frequency");self.apply_range=QtWidgets.QPushButton("Apply")
-        for control in (QtWidgets.QLabel("Spectrum range (Hz)"),self.range_low,QtWidgets.QLabel("to"),self.range_high,self.apply_range,self.db,self.logfreq):sb.addWidget(control)
-        sb.addStretch();ml.addWidget(self.spectrum_strip)
+        # The top tabs already identify the workspace. Keep one compact control row.
+        self.heading=QtWidgets.QLabel("Live monitor");self.heading.hide()
+        self.graph_toolbar=QtWidgets.QFrame(objectName="graphToolbar");tb=QtWidgets.QHBoxLayout(self.graph_toolbar);tb.setContentsMargins(6,3,6,3);tb.setSpacing(6)
+        self.toolbar_live=QtWidgets.QWidget();self.live_controls=QtWidgets.QHBoxLayout(self.toolbar_live);self.live_controls.setContentsMargins(0,0,0,0);self.live_controls.setSpacing(5)
+        tb.addWidget(self.toolbar_live);tb.addStretch(1)
+        self.spectrum_strip=QtWidgets.QToolButton();self.spectrum_strip.setText("Spectrum");self.spectrum_strip.setToolTip("FFT / PSD frequency range and scale");self.spectrum_strip.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
+        spectrum_menu=QtWidgets.QMenu(self.spectrum_strip);spectrum_form=QtWidgets.QWidget();sf=QtWidgets.QFormLayout(spectrum_form);sf.setContentsMargins(12,8,12,8);sf.setSpacing(6)
+        self.range_low=self.spin(0,500000,0,1);self.range_high=self.spin(1,500000,10000,1)
+        self.db=QtWidgets.QCheckBox("dB amplitude / power");self.logfreq=QtWidgets.QCheckBox("Log frequency");self.apply_range=QtWidgets.QPushButton("Apply")
+        sf.addRow("From (Hz)",self.range_low);sf.addRow("To (Hz)",self.range_high);sf.addRow(self.db);sf.addRow(self.logfreq);sf.addRow(self.apply_range)
+        sa=QtWidgets.QWidgetAction(spectrum_menu);sa.setDefaultWidget(spectrum_form);spectrum_menu.addAction(sa);self.spectrum_strip.setMenu(spectrum_menu);self.apply_range.clicked.connect(spectrum_menu.hide);tb.addWidget(self.spectrum_strip)
+        self.status_details=QtWidgets.QToolButton();self.status_details.setText("Status");self.status_details.setToolTip("TCP simulator acquisition status");self.status_details.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
+        status_menu=QtWidgets.QMenu(self.status_details);status_form=QtWidgets.QWidget();sm=QtWidgets.QFormLayout(status_form);sm.setContentsMargins(12,8,12,8);self.metrics={}
+        for name in ("Channels","Sample rate","Input rate","Blocks","Trigger sample"):
+            lab=QtWidgets.QLabel("—");lab.setStyleSheet("font-weight:700");sm.addRow(name,lab);self.metrics[name]=lab
+        sm.addRow("Source",QtWidgets.QLabel("TCP simulator"));ma=QtWidgets.QWidgetAction(status_menu);ma.setDefaultWidget(status_form);status_menu.addAction(ma);self.status_details.setMenu(status_menu);tb.addWidget(self.status_details)
+        ml.addWidget(self.graph_toolbar)
         self.pages=QtWidgets.QStackedWidget();ml.addWidget(self.pages,1)
         self.setup_controls=[];self.make_live();self.make_random();self.make_sine();self.make_shock();self.make_setup();self.make_channels();self.make_diagnostics()
         self.note=QtWidgets.QLabel("Start the independent Windows TCP simulator, then connect.");self.note.setWordWrap(True);self.statusBar().addWidget(self.note,1)
@@ -144,7 +149,7 @@ class Dashboard(QtWidgets.QMainWindow):
         QFrame#header{{background:#12263e;border:0}} QLabel#brand{{color:white;font-size:19px;font-weight:700}} QLabel#subbrand{{color:#a9bdd3;font-size:10px}} QLabel#logo{{background:#1769d2;color:white;font-weight:700;font-size:18px;border-radius:7px}}
         QTabBar#nav{{background:{card};border-bottom:1px solid {border}}} QTabBar::tab{{background:{card};padding:10px 12px;color:{muted};border-bottom:3px solid transparent}} QTabBar::tab:selected{{background:{soft};color:{blue};border-bottom:3px solid {blue};font-weight:600}}
         QLabel#heading{{font-size:21px;font-weight:700}} QLabel#source{{color:{muted};font-size:11px;font-weight:600}}
-        QFrame#card{{background:{card};border:1px solid {border};border-radius:7px}}
+        QFrame#card,QFrame#graphToolbar{{background:{card};border:1px solid {border};border-radius:7px}} QWidget#gridSurface,QWidget#gridViewport,QScrollArea#gridScroll{{background:{bg}}} QFrame#graphToolbar QComboBox,QFrame#graphToolbar QPushButton,QFrame#graphToolbar QToolButton{{min-height:24px;padding:2px 5px;border:1px solid {border};border-radius:4px;background:{card}}} QFrame#graphToolbar QToolButton::menu-indicator{{subcontrol-position:right center}}
         QGroupBox{{font-weight:600;border:1px solid {border};border-radius:7px;margin-top:12px;padding:9px;background:{card}}} QGroupBox::title{{subcontrol-origin:margin;left:10px;padding:0 5px}}
         QPushButton{{min-height:28px;padding:3px 10px;border:1px solid {border};border-radius:6px;background:{card};font-weight:600}} QPushButton:hover{{background:{soft};border-color:{blue}}}
         QPushButton:disabled{{background:{grid};color:{muted};border-color:{border}}} QPushButton#connect{{background:#1769d2;color:white;border:1px solid #1769d2}} QPushButton#connect:disabled{{background:#45586e;color:#a9bbcd;border:1px solid #65768a}}
@@ -170,7 +175,7 @@ class Dashboard(QtWidgets.QMainWindow):
         if p.plotItem.legend is not None:p.plotItem.legend.setLabelTextColor(fg)
     def navigate(self,i):
         if 0<=i<len(self.PAGES):
-            self.pages.setCurrentIndex(i);self.heading.setText(self.PAGES[i]);self.spectrum_strip.setVisible(i in (0,1))
+            self.pages.setCurrentIndex(i);self.heading.setText(self.PAGES[i]);self.spectrum_strip.setVisible(i in (0,1));self.toolbar_live.setVisible(i==0)
     def page(self,scroll=False):
         p=QtWidgets.QWidget();l=QtWidgets.QVBoxLayout(p);l.setContentsMargins(0,2,0,0);l.setSpacing(8)
         if scroll:
@@ -189,29 +194,32 @@ class Dashboard(QtWidgets.QMainWindow):
         t=QtWidgets.QTableWidget(0,len(cols));t.setHorizontalHeaderLabels(cols);t.verticalHeader().hide();t.setAlternatingRowColors(True);t.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectionBehavior.SelectRows)
         t.horizontalHeader().setSectionResizeMode(QtWidgets.QHeaderView.ResizeMode.Stretch);t.setEditTriggers(QtWidgets.QAbstractItemView.EditTrigger.NoEditTriggers);t.verticalHeader().setDefaultSectionSize(27);return t
     def make_live(self):
-        l=self.page();bar=QtWidgets.QHBoxLayout()
-        self.channel=QtWidgets.QComboBox();self.channel.addItem("CH001");self.channel.setSizeAdjustPolicy(QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon);self.channel.setMinimumContentsLength(7)
+        l=self.page();bar=self.live_controls
+        self.channel=QtWidgets.QComboBox();self.channel.addItem("CH001");self.channel.setSizeAdjustPolicy(QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon);self.channel.setMinimumContentsLength(7);self.channel.setMaximumWidth(132);self.channel.setToolTip("Focused channel for peak cursor and export")
         self.layout_mode=QtWidgets.QComboBox();self.layout_mode.addItems(["Overlay","Grid"]);self.grid_size=QtWidgets.QComboBox();self.grid_size.addItems(["1","4","8","16"]);self.grid_size.setCurrentText("4")
-        self.grid_domain=QtWidgets.QComboBox();self.grid_domain.addItems(["Time waveform","FFT"]);self.prev_page=QtWidgets.QPushButton("Previous");self.next_page=QtWidgets.QPushButton("Next");self.page_label=QtWidgets.QLabel("1 / 1")
+        self.grid_domain=QtWidgets.QComboBox();self.grid_domain.addItems(["Time waveform","FFT"]);self.prev_page=QtWidgets.QPushButton("‹");self.next_page=QtWidgets.QPushButton("›");self.prev_page.setToolTip("Previous page");self.next_page.setToolTip("Next page");self.prev_page.setFixedWidth(27);self.next_page.setFixedWidth(27);self.page_label=QtWidgets.QLabel("1 / 1");self.page_label.setMinimumWidth(34)
         self.freeze=QtWidgets.QCheckBox("Freeze");self.export_btn=QtWidgets.QPushButton("Export CSV");self.autoscale=QtWidgets.QPushButton("Auto scale")
-        for w in (QtWidgets.QLabel("Focus"),self.channel,self.layout_mode,self.grid_size,self.grid_domain,self.prev_page,self.page_label,self.next_page):bar.addWidget(w)
-        bar.addStretch();l.addLayout(bar)
-        actions=QtWidgets.QHBoxLayout();self.selection_label=QtWidgets.QLabel("0 channels selected");actions.addWidget(self.selection_label);actions.addStretch()
-        for w in (self.freeze,self.autoscale,self.export_btn):actions.addWidget(w)
-        l.addLayout(actions)
-        sp=QtWidgets.QSplitter();l.addWidget(sp,1);self.view_stack=QtWidgets.QStackedWidget();sp.addWidget(self.view_stack)
+        self.channel.setToolTip("Focus channel");self.layout_mode.setToolTip("Overlay or tiled grid");self.grid_size.setToolTip("Plots per page");self.grid_domain.setToolTip("Grid domain")
+        self.selection_label=QtWidgets.QLabel("0/0");self.selection_label.setToolTip("Selected / available channels")
+        for w in (self.channel,self.layout_mode,self.grid_size,self.grid_domain,self.prev_page,self.page_label,self.next_page,self.selection_label,self.freeze):bar.addWidget(w)
+        self.graph_actions=QtWidgets.QToolButton();self.graph_actions.setText("Graph");self.graph_actions.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup);am=QtWidgets.QMenu(self.graph_actions)
+        a=am.addAction("Auto scale");a.triggered.connect(self.autoscale.click);self.autoscale.hide()
+        self.export_action=am.addAction("Export FFT CSV…");self.export_action.triggered.connect(self.export_btn.click);self.export_btn.hide();self.export_btn.setParent(self.graph_actions);self.autoscale.setParent(self.graph_actions)
+        self.graph_actions.setMenu(am);bar.addWidget(self.graph_actions)
+        sp=QtWidgets.QSplitter();self.live_splitter=sp;sp.setChildrenCollapsible(False);sp.setHandleWidth(7);l.addWidget(sp,1);self.view_stack=QtWidgets.QStackedWidget();self.view_stack.setMinimumWidth(260);sp.addWidget(self.view_stack)
         overlay_page=QtWidgets.QWidget();pl=QtWidgets.QVBoxLayout(overlay_page);pl.setContentsMargins(0,0,0,0);pl.setSpacing(8)
         self.wave,self.wave_line=self.plot("Time waveform","Amplitude","Time (ms)",self.COLORS[0]);self.spec,self.spec_line=self.plot("FFT peak amplitude","Amplitude","Frequency (Hz)",self.COLORS[2])
         self.trigger_marker=pg.InfiniteLine(angle=90,movable=False,pen=pg.mkPen("#c44949",width=1.5));self.wave.addItem(self.trigger_marker);self.trigger_marker.hide()
         self.cursor_line=pg.InfiniteLine(angle=90,movable=True,pen=pg.mkPen("#64748b",style=QtCore.Qt.PenStyle.DashLine));self.spec.addItem(self.cursor_line)
         pl.addWidget(self.wave,1);pl.addWidget(self.spec,1);self.view_stack.addWidget(overlay_page)
-        scroll=QtWidgets.QScrollArea();scroll.setWidgetResizable(True);self.grid_widget=QtWidgets.QWidget();self.grid_layout=QtWidgets.QGridLayout(self.grid_widget);self.grid_layout.setContentsMargins(0,0,0,0);self.grid_layout.setSpacing(8);scroll.setWidget(self.grid_widget);self.view_stack.addWidget(scroll)
+        scroll=QtWidgets.QScrollArea(objectName="gridScroll");self.grid_scroll=scroll;scroll.viewport().setObjectName("gridViewport");scroll.setWidgetResizable(True);self.grid_widget=QtWidgets.QWidget(objectName="gridSurface");self.grid_layout=QtWidgets.QGridLayout(self.grid_widget);self.grid_layout.setContentsMargins(0,0,0,0);self.grid_layout.setSpacing(8);scroll.setWidget(self.grid_widget);self.view_stack.addWidget(scroll)
         g=QtWidgets.QGroupBox("Channels / colour legend");gl=QtWidgets.QVBoxLayout(g);self.search=QtWidgets.QLineEdit();self.search.setPlaceholderText("Search channel or name");gl.addWidget(self.search)
         row=QtWidgets.QHBoxLayout();self.all_btn=QtWidgets.QPushButton("Select all");self.none_btn=QtWidgets.QPushButton("None");row.addWidget(self.all_btn);row.addWidget(self.none_btn);gl.addLayout(row)
         self.table=self.table_widget(["Channel","RMS","Min","Max","Peak"]);self.table.setTextElideMode(QtCore.Qt.TextElideMode.ElideNone);self.table.setWordWrap(False);self.table.setHorizontalScrollMode(QtWidgets.QAbstractItemView.ScrollMode.ScrollPerPixel)
-        self.table.horizontalHeader().setSectionResizeMode(QtWidgets.QHeaderView.ResizeMode.Interactive);self.table.horizontalHeader().setMinimumSectionSize(68);self.table.setColumnWidth(0,142)
-        for j in range(1,5):self.table.setColumnWidth(j,76)
-        self.channel_panel=g;g.setMinimumWidth(220);gl.addWidget(self.table);sp.addWidget(g);sp.setSizes([1000,390]);sp.setStretchFactor(0,3);sp.setStretchFactor(1,1)
+        hdr=self.table.horizontalHeader();hdr.setMinimumSectionSize(58);hdr.setSectionResizeMode(0,QtWidgets.QHeaderView.ResizeMode.Interactive);self.table.setColumnWidth(0,142)
+        for j in range(1,5):hdr.setSectionResizeMode(j,QtWidgets.QHeaderView.ResizeMode.Stretch)
+        self.channel_panel=g;g.setMinimumWidth(440);gl.setContentsMargins(8,8,8,8);gl.setSpacing(6);gl.addWidget(self.table);sp.addWidget(g);sp.setSizes([970,460]);sp.setStretchFactor(0,1);sp.setStretchFactor(1,0)
+        sp.setToolTip("Drag the divider to resize the channel panel")
         bottom=QtWidgets.QHBoxLayout();self.cursor=QtWidgets.QCheckBox("Peak / FFT cursor");self.cursor.setChecked(True);self.cursor_value=QtWidgets.QLabel("—");bottom.addWidget(self.cursor);bottom.addWidget(self.cursor_value,1);l.addLayout(bottom)
         self.cursor.toggled.connect(self.cursor_line.setVisible);self.cursor_line.sigPositionChangeFinished.connect(self.cursor_moved);self.search.textChanged.connect(self.filter_channels)
         self.table.cellClicked.connect(lambda r,c:self.channel.setCurrentIndex(r));self.table.itemChanged.connect(self.selection_changed);self.all_btn.clicked.connect(lambda:self.set_all(True));self.none_btn.clicked.connect(lambda:self.set_all(False))
@@ -237,7 +245,8 @@ class Dashboard(QtWidgets.QMainWindow):
     def update_page_controls(self):
         ids=self.selected();grid=self.layout_mode.currentText()=="Grid";n=int(self.grid_size.currentText());pages=max(1,(len(ids)+n-1)//n);self.page_number=max(0,min(pages-1,self.page_number))
         self.grid_size.setEnabled(grid);self.grid_domain.setEnabled(grid);self.prev_page.setEnabled(grid and self.page_number>0);self.next_page.setEnabled(grid and self.page_number+1<pages)
-        self.page_label.setText(f"{self.page_number+1} / {pages}" if grid else "All");self.selection_label.setText(f"{len(ids)} / {self.table.rowCount()} channels selected")
+        for w in (self.grid_size,self.grid_domain,self.prev_page,self.page_label,self.next_page):w.setVisible(grid)
+        self.page_label.setText(f"{self.page_number+1}/{pages}");self.selection_label.setText(f"{len(ids)}/{self.table.rowCount()}")
         self.view_stack.setCurrentIndex(int(grid))
     def change_page(self,delta):
         self.page_number+=delta;self.update_page_controls();self.render_live()
@@ -245,10 +254,17 @@ class Dashboard(QtWidgets.QMainWindow):
         if len(self.grid_plots)==n:return
         for p,line in self.grid_plots:
             self.grid_layout.removeWidget(p);self.plots.remove(p);self.graphs.unregister(p);p.deleteLater()
+        # QGridLayout retains row/column properties after widgets are removed.
+        for col in range(self.grid_layout.columnCount()):
+            self.grid_layout.setColumnStretch(col,0);self.grid_layout.setColumnMinimumWidth(col,0)
+        for row in range(self.grid_layout.rowCount()):
+            self.grid_layout.setRowStretch(row,0);self.grid_layout.setRowMinimumHeight(row,0)
         self.grid_plots=[];cols={1:1,4:2,8:2,16:4}[n]
         for i in range(n):
             p,line=self.plot("","Amplitude","",self.COLORS[0]);self.graphs.set_key(p,f"Grid {i+1:02d}");p.setMinimumSize(175,142 if n==16 else 160);self.grid_layout.addWidget(p,i//cols,i%cols);self.grid_plots.append((p,line))
         for col in range(cols):self.grid_layout.setColumnStretch(col,1)
+        for row in range((n+cols-1)//cols):self.grid_layout.setRowStretch(row,1)
+        self.grid_layout.invalidate();self.grid_widget.updateGeometry();self.grid_layout.activate()
     def auto_scale(self):
         for p in self.plots:p.enableAutoRange()
         self.range_changed()
@@ -266,6 +282,7 @@ class Dashboard(QtWidgets.QMainWindow):
         if hi<=lo:
             if hasattr(self,"note"):self.note.setText("Frequency maximum must exceed minimum.")
             return
+        self.spectrum_strip.setToolTip(f"FFT / PSD: {lo:g}–{hi:g} Hz | {'dB' if self.db.isChecked() else 'Linear amplitude'} | {'Log frequency' if self.logfreq.isChecked() else 'Linear frequency'}")
         self.render_live();self.render_random()
         if self.displayed is None:
             for p in (self.spec,self.psd):
@@ -444,7 +461,7 @@ class Dashboard(QtWidgets.QMainWindow):
         self.connect_btn.setEnabled(not running);self.disconnect_btn.setEnabled(running)
         for w in self.setup_controls:w.setEnabled(not running)
         self.config.setEnabled(not running);self.load_channels.setEnabled(not running)
-        self.export_btn.setEnabled(self.displayed is not None)
+        self.export_btn.setEnabled(self.displayed is not None);self.export_action.setEnabled(self.export_btn.isEnabled())
         if hasattr(self,"menus"):self.menus.sync(running)
         if not running:self.mode_changed(self.analysis.currentText())
     def connect_source(self):
@@ -479,10 +496,10 @@ class Dashboard(QtWidgets.QMainWindow):
                     item.setFlags(item.flags()|QtCore.Qt.ItemFlag.ItemIsUserCheckable);item.setCheckState(QtCore.Qt.CheckState.Checked if (i in self.saved_selection if self.saved_selection is not None else i==0) else QtCore.Qt.CheckState.Unchecked);item.setForeground(self.color(i));item.setToolTip(names[i])
                 self.table.setItem(i,j,item)
         # Keep complete IDs and names accessible at smaller widths through horizontal scrolling.
-        self.table.setColumnWidth(0,max(142,min(360,self.table.sizeHintForColumn(0)+24)))
+        self.table.setColumnWidth(0,142) # Full channel ID; long custom names available in tooltip / resizable column.
         self.selection_busy=False;self.selection_changed()
         self.filter_channels(self.search.text())
-        self.metrics["Channels"].setText(str(c));self.metrics["Sample rate"].setText(f"{fs/1000:g} kHz");self.metrics["Input rate"].setText(f"{c*fs*4/1e6:.2f} MB/s");self.set_state("CONNECTED");self.note.setText(f"TCP simulator • {b} samples/channel per block • {self.analysis.currentText()}")
+        self.metrics["Channels"].setText(str(c));self.metrics["Sample rate"].setText(f"{fs/1000:g} kHz");self.status_details.setText(f"{c} ch · {fs/1000:g} kHz");self.metrics["Input rate"].setText(f"{c*fs*4/1e6:.2f} MB/s");self.set_state("CONNECTED");self.note.setText(f"TCP simulator • {b} samples/channel per block • {self.analysis.currentText()}")
     def error(self,msg):self.fault=True;self.set_state("FAULT / STALE");self.note.setText(msg)
     def ended(self):
         self.buttons(False)
@@ -519,7 +536,7 @@ class Dashboard(QtWidgets.QMainWindow):
                 info,rows=r["sine"]
                 if self.last_sine!=info.next_sample:self.sine_history.append((info.frequency_hz,rows));self.sine_history=self.sine_history[-2000:];self.last_sine=info.next_sample
         if self.freeze.isChecked():return
-        self.displayed=self.frame;self.export_btn.setEnabled(r["amplitude"] is not None)
+        self.displayed=self.frame;self.export_btn.setEnabled(r["amplitude"] is not None);self.export_action.setEnabled(self.export_btn.isEnabled())
         if self.table.rowCount()!=f.data.shape[0]:return
         self.render_live();self.render_random()
         if r.get("sine") is not None:

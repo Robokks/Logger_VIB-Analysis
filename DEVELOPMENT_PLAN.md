@@ -80,3 +80,5 @@ Separate branch feature/das-workstation-ui: dedicated navigation, persistent con
 UI review revision: startup legend crash reproduced in runs 71/72; fix, top-tab visual design, dark/light, spectrum controls, multichannel selection/grid and real screenshot regression committed on same feature branch; Windows CI pending.
 
 Desktop menu, graph properties and layout JSON added on same branch; duplicate legacy method definitions removed. Windows CI pending.
+
+UI compact-layout follow-up on feature/das-workstation-ui: previous commit 274a44b passed Windows runs 79/80; reset grid stretches, compact toolbar, resizable channel readings panel and geometry regression. New CI pending; no hardware test claim.
