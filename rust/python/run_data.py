@@ -1,5 +1,5 @@
 """Recorded run read-only access and interchange for bounded selected data ranges."""
-import json,pathlib,csv
+import json,pathlib,csv,tempfile,os
 import numpy as np
 from scipy.io import savemat
 from acquisition_part1 import load
@@ -34,7 +34,20 @@ def export_series(path,series,kind="time",binary_uff=False):
             if x.ndim!=1 or y.shape!=x.shape or not len(x):raise ValueError("Invalid UFF series")
             even=len(x)>1 and np.allclose(np.diff(x),x[1]-x[0],rtol=1e-7,atol=1e-12)
             sets.append(pyuff.prepare_58(binary=int(binary_uff or ext==".58b"),id1=name[:80],func_type=1 if kind=="time" else 0,rsp_node=i+1,rsp_dir=0,ref_node=0,ref_dir=0,abscissa_spec_data_type=17 if kind=="time" else 0,ordinate_spec_data_type=0,orddenom_spec_data_type=0,z_axis_spec_data_type=0,ord_data_type=6 if np.iscomplexobj(y) else 4,abscissa_spacing=int(even),abscissa_min=float(x[0]),abscissa_inc=float(x[1]-x[0]) if even else 0.,abscissa_axis_units_lab="s" if kind=="time" else "Hz",ordinate_axis_units_lab=unit[:20],x=x,data=y))
-        pyuff.UFF(str(p)).write_sets(sets,mode="overwrite")
+        # pyUFF 2.5.8's binary overwrite path reopens with wb/wt,
+        # truncating the dataset header and payload. Append to a new empty
+        # temporary file, verify the result, then atomically replace destination.
+        fd,tmp=tempfile.mkstemp(prefix=p.name+".",suffix=".uff",dir=p.parent)
+        os.close(fd)
+        try:
+            pyuff.UFF(tmp).write_sets(sets,mode="add")
+            check_sets=import_uff(tmp)
+            if len(check_sets)!=len(sets):raise ValueError("UFF dataset count mismatch")
+            for (_,xx,yy,_),(_,sx,sy,_) in zip(check_sets,series):
+                if xx.shape!=np.shape(sx) or yy.shape!=np.shape(sy) or not np.allclose(xx,sx,rtol=1e-5,atol=1e-8) or not np.allclose(yy,sy,rtol=1e-5,atol=1e-8,equal_nan=True):raise ValueError("UFF export roundtrip mismatch")
+            os.replace(tmp,p)
+        finally:
+            if os.path.exists(tmp):os.unlink(tmp)
     elif ext==".mat":
         savemat(str(p),{f"x{i+1}":x for i,(_,x,_,_) in enumerate(series)}|{f"y{i+1}":y for i,(_,_,y,_) in enumerate(series)}|{"names":np.array([s[0] for s in series],dtype=object),"units":np.array([s[3] for s in series],dtype=object)})
     elif ext==".npz":

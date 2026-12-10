@@ -32,6 +32,14 @@ class RunDataTest(unittest.TestCase):
         data=np.array([[0,0],[0,11],[0,1],[0,np.nan]])
         self.assertEqual([r[0] for r in diagnose(data,10,.001)],["FLATLINE SUSPECT","CLIPPING SUSPECT","SIGNAL PRESENT","NONFINITE"])
         r=isolate_rows(defaults(),["CH001","CH016"]);self.assertEqual(r[0][6],"0");self.assertEqual(r[15][6],"0");self.assertEqual(r[1][6],"1")
+    def test_binary_uff_multiple_and_overwrite(self):
+        x=np.arange(32)/100;y=np.sin(2*np.pi*10*x)
+        with tempfile.TemporaryDirectory() as tmp:
+            p=pathlib.Path(tmp)/"binary.58b";p.write_bytes(b"old file")
+            export_series(p,[("A",x,y,"g"),("B",x,y*2,"g")])
+            self.assertIn(b"58b",p.read_bytes()[:100])
+            sets=import_uff(p);self.assertEqual(len(sets),2)
+            np.testing.assert_allclose(sets[1][2],y*2,atol=1e-6)
     def test_calibration(self):
         r,v,ok=calibrate_row(defaults()[0],1,2,.1);self.assertFalse(ok);self.assertEqual(r[6],"0")
 if __name__=="__main__":unittest.main(verbosity=2)

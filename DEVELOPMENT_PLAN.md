@@ -109,3 +109,5 @@ Live-mode follow-up: source simulator rate selection 25.6/51.2/102.4/204.8 kS/s,
 Live transient follow-up: selectable SRS components, tolerance overlays, optional post-event preprocessing (LP/BP/DC/trend; final SRS after event), duration up to 60s. Peak hold supports live amplitude/PSD without cross estimates; FFT entry validated. UFF required axis metadata corrected, independent new suites run after earlier test failures without suppressing the failing status. New Windows tests pending.
 
 Part 3 software diagnostics follow-up: last-block signal/clipping/flatline/nonfinite checks, explicit operator-defined group capture isolation, setup file flush before raw recording, uncheckpointed row count and short abrupt-process-exit recovery test. Physical module isolation, NI self-test/calibration and sudden electrical power-off remain unverified.
+
+UFF 58B fix: pyUFF 2.5.8 binary overwrite path truncates its own output. Write using append mode in a new temporary file, validate read-back of datasets and numeric values, then atomically replace destination. Windows roundtrip regression pending.
