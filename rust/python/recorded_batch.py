@@ -119,15 +119,15 @@ def write_report(rows,pdf=None,parent=None,progress=None):
             if page_count and not printer.newPage():raise OSError("Cannot create report page")
             page_count+=1;rect=printer.pageRect(QtPrintSupport.QPrinter.Unit.DevicePixel)
             painter.save();painter.translate(rect.left(),rect.top());painter.scale(rect.width()/1200,rect.height()/800)
-            painter.setPen(QtGui.QColor("#12263e"));painter.setFont(QtGui.QFont("Segoe UI",12))
+            painter.setPen(QtGui.QColor("#12263e"));font=QtGui.QFont("Segoe UI");font.setPixelSize(20);painter.setFont(font)
             painter.drawText(QtCore.QRectF(25,4,1150,32),QtCore.Qt.AlignmentFlag.AlignLeft,f"Recorded vibration report | {row['channel']} — {row['name']}"+(" | Peak list continued" if continued else ""))
-            painter.setFont(QtGui.QFont("Segoe UI",8))
+            font=QtGui.QFont("Segoe UI");font.setPixelSize(13);painter.setFont(font)
             painter.drawText(QtCore.QRectF(25,40,1150,25),QtCore.Qt.AlignmentFlag.AlignLeft,f"Run: {row['run']} | {row['state']} | {row['fs']:g} S/s | samples {row['first']:,}–{row['first']+row['count']-1:,} | Page {page_count}")
             s=row["settings"]
             painter.drawText(QtCore.QRectF(25,66,1150,24),QtCore.Qt.AlignmentFlag.AlignLeft,f"FFT {2*s.lines} samples | {WINDOWS[s.window]} | {MODES[s.mode]} {row['averaged']}/{s.averages} averages | {s.overlap:g}% overlap | {row['segments']} windows | peak limits {s.fmin:g}–{s.fmax:g} Hz, {s.amin:g}–{s.amax:g} {row['unit']}")
         def table(row,start,stop,y,cols):
             pts=row["peaks"];chunk=pts[start:stop];per=(len(chunk)+cols-1)//cols if chunk else 1
-            painter.setFont(QtGui.QFont("Segoe UI",8));painter.setPen(QtGui.QColor("#12263e"))
+            font=QtGui.QFont("Segoe UI");font.setPixelSize(13);painter.setFont(font);painter.setPen(QtGui.QColor("#12263e"))
             if not chunk:painter.drawText(QtCore.QRectF(28,y,1140,20),QtCore.Qt.AlignmentFlag.AlignLeft,"No qualifying peaks in selected frequency/amplitude range.")
             for c in range(cols):
                 x=28+c*(1140/cols)

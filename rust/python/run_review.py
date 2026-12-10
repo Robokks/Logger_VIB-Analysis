@@ -13,7 +13,7 @@ class RunReview(PlotReview):
         for label,fn in [("Add recorded run",self.add_run),("Compare",self.compare),("Import UFF",self.uff),("Export data",self.export_data)]:
             b=QtWidgets.QPushButton(label);b.clicked.connect(fn);bar.addWidget(b)
         self.all_channels=QtWidgets.QCheckBox("All captured channels");bar.addWidget(self.all_channels)
-        batch=QtWidgets.QPushButton("Recorded batch time + FFT…");batch.clicked.connect(self.recorded_batch);self.layout().itemAt(self.layout().count()-1).layout().addWidget(batch)
+        batch=QtWidgets.QPushButton("Recorded batch time + FFT…");batch.clicked.connect(self.recorded_batch);bar.addWidget(batch)
         self.info=QtWidgets.QLabel("Choose a capture folder; incomplete captures are read-only and flagged.");self.info.setWordWrap(True);self.layout().insertWidget(1,self.info)
     def fail(self,e):self.info.setText(str(e))
     def add_run(self):

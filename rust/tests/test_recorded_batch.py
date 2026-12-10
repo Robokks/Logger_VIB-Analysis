@@ -10,7 +10,7 @@ from wave_tcp import Frame,NO_TRIGGER
 from run_data import Run
 from dashboard import Dashboard
 from offline_review import OfflineReview
-from recorded_batch import RecordedBatchDialog,Settings,report_rows,bounds
+from recorded_batch import RecordedBatchDialog,Settings,report_rows,bounds,write_report
 from vibration import load_dll
 class RecordedBatch(unittest.TestCase):
     def test_recorded_batch_all_subset_peaks_pdf(self):
@@ -28,7 +28,7 @@ class RecordedBatch(unittest.TestCase):
             self.assertEqual(dlg.selected(),["CH001","CH002","CH003"])
             lib=load_dll(w.dll);out=list(report_rows(run,dlg.selected(),dlg.settings(),lib))
             self.assertEqual([len(a["peaks"]) for a in out],[1,0,1]);self.assertAlmostEqual(out[0]["peaks"][0][0],1000);self.assertAlmostEqual(out[2]["peaks"][0][1],3,places=5)
-            self.assertAlmostEqual(np.max(out[1]["y"]),4.5,delta=.6)
+            self.assertAlmostEqual(np.max(out[1]["y"]),float(np.max(x[1])*2),places=5)
             self.assertEqual(len(out[0]["f"]),513)
             self.assertEqual(out[0]["count"],10240)
             self.assertFalse(v.plots);self.assertIsNone(w.displayed)
@@ -45,7 +45,12 @@ class RecordedBatch(unittest.TestCase):
                 for i,ch in enumerate(ids):
                     content=doc.getAllText(i).text();self.assertIn(ch,content);self.assertIn("qualifying FFT peaks",content)
                 doc.close()
+            # More peaks than fit on the first page: ensure the remainder is printed.
+            many=dict(out[0]);many["peaks"]=[(900+j*5,1.) for j in range(25)]
+            extra=pathlib.Path(tmp)/"continued.pdf";self.assertEqual(write_report(iter([many]),extra),(1,2))
+            doc=QtPdf.QPdfDocument();self.assertEqual(doc.load(str(extra)),QtPdf.QPdfDocument.Error.None_);self.assertEqual(doc.pageCount(),2);self.assertIn("Peak list continued",doc.getAllText(1).text());doc.close()
             dlg.whole.setChecked(True);self.assertEqual(bounds(run,dlg.settings()),(0,10240))
+            whole=next(report_rows(run,["CH003"],dlg.settings(),lib));self.assertEqual(whole["count"],run.count);self.assertEqual(whole["peaks"],out[2]["peaks"])
             dlg.select_all(False);self.assertFalse(dlg.pdf.isEnabled());self.assertFalse(dlg.print.isEnabled())
             with self.assertRaises(ValueError):bounds(run,Settings(seconds=.1,fmax=999999))
             dlg.close();v.runs.clear();del run;v.close();w.close();app.processEvents()
