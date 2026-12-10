@@ -22,7 +22,7 @@ A reusable live vibration analysis library for a workstation application. Real-t
 | Phase | Deliverable | Required automated acceptance gate |
 |---|---|---|
 | 01 | Core bounded async waveform ingestion, sample continuity, all-channel statistics, selected-channel FFT/PSD, ABI v1 | Rust regression tests; Windows x64 DLL; historical CI run 1 passed |
-| 02 | Parallel multichannel streaming FFT/PSD, configurable FFT length, overlap, linear/exponential/peak averaging, windows, versioned ABI | Python loads release Windows DLL; compare to NumPy FFT/PSD; test 128/160 channels, cross-block windows, gaps, averaging and invalid parameters. Initial run 2 failed at compilation; corrected run 3 passed. Kaiser window added with phase 3, pending its CI. |
+| 02 | Parallel multichannel streaming FFT/PSD, configurable FFT length, overlap, linear/exponential/peak averaging, windows, versioned ABI | Python loads release Windows DLL; compare to NumPy FFT/PSD; test 128/160 channels, cross-block windows, gaps, averaging and invalid parameters. Initial run 2 failed at compilation; corrected run 3 passed. Kaiser window added with phase 3 and verified in run 4. |
 | 03 | Complex CSD, H1/H2 FRF where valid, coherence, phase, real/imag spectrum, auto/cross correlation | Known gain/delay/phase, correlated and independent noise, denominator-zero behavior, NumPy/SciPy reference, reference selection and gap reset |
 | 04 | Swept sine tracking: reference frequency, fundamental amplitude/phase, broadband RMS, fixed Hz or proportional tracking bandwidth, transmissibility, multi-run concatenate | Synthetic up/down sweeps with gain, phase, harmonics, noise and reference loss; report tracking accuracy and latency |
 | 05 | Transient and SRS: trigger-event ingestion, positive/negative/primary/residual/maximax, damping and octave frequency grid, baseline correction | Analytic/reference shock waveforms, damping/frequency range checks, time-step convergence; preliminary vs final SRS distinguished |
@@ -53,7 +53,7 @@ Each phase is implemented, built, tested, reviewed and recorded separately befor
 
 - Phase 01: CI run 1 (48510943141), commit f03f1db747b81d4fee058df98ba8f41231095ee0; Windows and Linux both passed five Rust tests; artifacts produced. Actual hardware not tested.
 - Phase 02: implementation committed cd846d81138f4b9e93c36fef18ca7a6451b05d64; CI run 2 (48513270124) failed on a Rust match-arm syntax error. Fixed by commit 67813a7fa65e7bbd2baef7d8b1b509fa7903c0e2; run 3 (48514318783) passed 5 Rust and 3 Python tests on each historical platform.
-- Phase 03: reference-channel CSD, H1/H2 FRF, coherence, phase, complex spectrum and circular correlations implemented; Kaiser window added. Windows-only CI and numerical acceptance pending.
+- Phase 03: reference-channel CSD, H1/H2 FRF, coherence, phase, complex spectrum and circular correlations implemented; Kaiser window added. Windows-only CI run 4 (48516059059), commit 72ab0e7ae10a109021801b5dee5708d48f485f95: 5 Rust tests and 6 Python DLL tests passed, DLL artifact 16390800354. Synthetic numerical validation only; hardware and performance pending.
 - Phases 04–14: pending implementation and qualification.
 - No actual PXI, LabVIEW or network stream high-rate validation has been completed. Dedicated front-end DSP, cross-chassis clock/phase, sample recovery and redundancy must be verified on the final instrumentation. Existing private logger code remains outside this public repository.
 
