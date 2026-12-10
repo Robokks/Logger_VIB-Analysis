@@ -90,5 +90,5 @@ pub unsafe extern "C" fn ve_sim_destroy(h:*mut Simulator){if !h.is_null(){drop(B
 #[cfg(test)]mod tests{
  use super::*;
  #[test]fn deterministic_noise(){assert_eq!(hash(123),hash(123));assert_ne!(hash(1),hash(2));}
- #[test]fn rejects_aliased_harmonic(){let c=SimChannel{frequency_hz:300.,peak:1.,harmonic_peak:.5,..Default::default()};assert!(!valid(c,1000.));}
+ #[test]fn rejects_aliased_harmonic(){let c=SimChannel{frequency_hz:300.,peak:1.,harmonic_peak:0.5,..Default::default()};assert!(!valid(c,1000.));}
 }
