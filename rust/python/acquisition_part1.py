@@ -56,6 +56,8 @@ class Trigger:
         prev=np.empty_like(x);prev[0]=x[0] if self.prev is None else self.prev;prev[1:]=x[:-1];self.prev=float(x[-1])
         hits=np.flatnonzero((prev>self.threshold)&(x<=self.threshold) if self.mode=="Negative" else (prev<self.threshold)&(x>=self.threshold))
         return int(hits[0]) if len(hits) else None
+from tdms_recording import TdmsSegments
+
 class EventCapture:
     """Continuous raw-voltage recording; memory use bounded by a source block."""
     def __init__(self,rows,c,fs,folder,seconds,mode,channel,threshold,storage='Raw voltage',durable=False,source='TCP simulator'):
@@ -70,9 +72,9 @@ class EventCapture:
         self.bytes_required=self.target*len(self.ids)*4
         if storage=="TDMS engineering":self.bytes_required+=max(65536,self.target//max(1,round(fs*.05))*len(self.ids)*256)
         if shutil.disk_usage(self.folder).free<self.bytes_required+64*1024**2:raise OSError(f"Insufficient disk: need {self.bytes_required/1e9:.3f} GB plus reserve")
-        self.trigger=Trigger(mode,threshold);self.state="ARMED";self.first=None;self.run=None;self.path=None;self.file=None;self.reason="";self.last_checkpoint=0.;self.last_sine=None
+        self.trigger=Trigger(mode,threshold);self.state="ARMED";self.first=None;self.run=None;self.path=None;self.file=None;self.reason="";self.last_checkpoint=0.;self.last_sine=None;self.start_datetime_utc=None;self.start_datetime_local=None
     def metadata(self):
-        return {"format":"VIB-tdms-1" if self.tdms is not None or self.storage=="TDMS engineering" else "VIB-raw-1","source":self.source,"state":self.state,"reason":self.reason,"run":self.run,"first_sample":self.first,"next_sample":None if self.first is None else self.first+(self.committed_count if self.storage=="TDMS engineering" else self.count),"sample_rate_hz":self.fs,"samples_per_channel":self.committed_count if self.storage=="TDMS engineering" else self.count,"target_samples_per_channel":self.target,"channel_ids":[self.rows[i][0] for i in self.ids],"layout":"TDMS channels" if self.storage=="TDMS engineering" else "sample-major","dtype":"<f4","input_unit":"engineering" if self.storage=="TDMS engineering" else "V","committed_bytes":self.committed_bytes,"trigger":{"mode":self.trigger.mode,"channel":self.rows[self.channel][0],"threshold_engineering":self.trigger.threshold},"setup":"channels.csv","data":"waveform.tdms" if self.storage=="TDMS engineering" else "voltage.f32"}
+        return {"format":"VIB-tdms-1" if self.tdms is not None or self.storage=="TDMS engineering" else "VIB-raw-1","source":self.source,"start_datetime_utc":self.start_datetime_utc,"start_datetime_local":self.start_datetime_local,"start_time_basis":"workstation capture start (not hardware sample timestamp)","state":self.state,"reason":self.reason,"run":self.run,"first_sample":self.first,"next_sample":None if self.first is None else self.first+(self.committed_count if self.storage=="TDMS engineering" else self.count),"sample_rate_hz":self.fs,"samples_per_channel":self.committed_count if self.storage=="TDMS engineering" else self.count,"target_samples_per_channel":self.target,"channel_ids":[self.rows[i][0] for i in self.ids],"layout":"TDMS channels" if self.storage=="TDMS engineering" else "sample-major","dtype":"<f4","input_unit":"engineering" if self.storage=="TDMS engineering" else "V","committed_bytes":self.committed_bytes,"trigger":{"mode":self.trigger.mode,"channel":self.rows[self.channel][0],"threshold_engineering":self.trigger.threshold},"setup":"channels.csv","data":"waveform.tdms" if self.storage=="TDMS engineering" else "voltage.f32"}
     def checkpoint(self):
         if not self.path:return
         tmp=self.path/"event.json.tmp"
@@ -82,12 +84,12 @@ class EventCapture:
         self.last_checkpoint=time.monotonic()
     def begin(self,raw,start):
         self.first=raw.first+start;self.run=raw.run
-        p=self.folder/("capture_"+datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%S")+"_"+uuid.uuid4().hex[:10])
+        now=datetime.datetime.now(datetime.timezone.utc);self.start_datetime_utc=now.isoformat();self.start_datetime_local=now.astimezone().isoformat()
+        p=self.folder/("capture_"+now.strftime("%Y%m%dT%H%M%S")+"_"+uuid.uuid4().hex[:10])
         p.mkdir();self.path=p
         save(p/"channels.csv",self.rows)
         with (p/"channels.csv").open("r+b") as setup:setup.flush();os.fsync(setup.fileno())
         if self.storage=="TDMS engineering":
-            from tdms_recording import TdmsSegments
             self.file=(p/"waveform.tdms").open("x+b",buffering=0);self.tdms=TdmsSegments(self.file,self.rows,self.ids,self.fs,self.first,self.run)
             self.flush_data()
         else:self.file=(p/"voltage.f32").open("xb",buffering=0)
