@@ -30,6 +30,10 @@ jobs:
       - run: python tests/test_network_dll.py
       - run: python tests/test_simulator_dll.py
       - run: python tests/test_endurance_dll.py
+      - run: python tests/test_integration_dll.py
+      - run: python scripts/package_windows.py
+      - run: python scripts/package_windows.py --verify dist/vibration-engine-windows-x64
+      - run: python dist/vibration-engine-windows-x64/python/live_demo.py --headless --channels 128 --blocks 4
       - uses: actions/upload-artifact@v4
         with:
           name: vibration-engine-windows-x64
@@ -40,4 +44,5 @@ jobs:
             rust/tests/fixtures/*
             rust/python/*.py
             rust/endurance-smoke.json
+            rust/dist/vibration-engine-windows-x64.zip
           if-no-files-found: error
