@@ -32,7 +32,7 @@ def export_series(path,series,kind="time",binary_uff=False):
         for i,(name,x,y,unit) in enumerate(series):
             x=np.asarray(x,dtype=float);y=np.asarray(y)
             even=len(x)>1 and np.allclose(np.diff(x),x[1]-x[0],rtol=1e-7,atol=1e-12)
-            sets.append(pyuff.prepare_58(binary=int(binary_uff or ext==".58b"),id1=name[:80],func_type=1 if kind=="time" else 0,rsp_node=i+1,rsp_dir=0,ord_data_type=6 if np.iscomplexobj(y) else 4,abscissa_spacing=int(even),abscissa_min=float(x[0]),abscissa_inc=float(x[1]-x[0]) if even else 0.,abscissa_axis_units_lab="s" if kind=="time" else "Hz",ordinate_axis_units_lab=unit[:20],x=x,data=y))
+            sets.append(pyuff.prepare_58(binary=int(binary_uff or ext==".58b"),id1=name[:80],func_type=1 if kind=="time" else 0,rsp_node=i+1,rsp_dir=0,ref_node=0,ref_dir=0,ord_data_type=6 if np.iscomplexobj(y) else 4,abscissa_spacing=int(even),abscissa_min=float(x[0]),abscissa_inc=float(x[1]-x[0]) if even else 0.,abscissa_axis_units_lab="s" if kind=="time" else "Hz",ordinate_axis_units_lab=unit[:20],x=x,data=y))
         pyuff.UFF(str(p)).write_sets(sets,mode="overwrite")
     elif ext==".mat":
         savemat(str(p),{f"x{i+1}":x for i,(_,x,_,_) in enumerate(series)}|{f"y{i+1}":y for i,(_,_,y,_) in enumerate(series)}|{"names":np.array([s[0] for s in series],dtype=object),"units":np.array([s[3] for s in series],dtype=object)})
