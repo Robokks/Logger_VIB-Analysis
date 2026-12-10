@@ -5,6 +5,7 @@ report's time plot uses a min/max envelope for long selections, but the FFT and
 peak picker consume the original calibrated samples. No live snapshots are used.
 """
 import math,os,pathlib,tempfile
+from contextlib import ExitStack
 from dataclasses import dataclass
 import numpy as np
 from PySide6 import QtCore,QtGui,QtWidgets,QtPrintSupport
@@ -43,11 +44,14 @@ def channel_report(run,ch,s,lib):
     first,count=bounds(run,s);n=s.lines*2;hop=max((n+9)//10,round(n*(1-s.overlap/100)))
     # One channel and at most 65,536 samples at a time. Full-run mode does not
     # allocate duration-proportional memory. Time rendering preserves extrema.
-    binsize=max(1,(count+5999)//6000);step=max(1,65536//binsize)*binsize
+    binsize=max(1,(count+5999)//6000);step=max(1,1_048_576//binsize)*binsize
     # For exceptionally long recordings, keep extract's 2M sample bound.
     if step>2_000_000:raise ValueError("Recording too long for report envelope")
     block=min(65536,count);tt=[];yy=[];submitted=0
-    with MultiEngine(lib,1,run.fs,n,hop=hop,max_block=block,window=s.window,averages=s.averages,mode=s.mode) as engine:
+    with ExitStack() as stack:
+        # Native peak hold needs target >=2; target=1 intentionally returns latest window.
+        hold=stack.enter_context(MultiEngine(lib,1,run.fs,n,hop=hop,max_block=block,window=s.window,averages=2,mode=2))
+        engine=hold if s.mode==2 else stack.enter_context(MultiEngine(lib,1,run.fs,n,hop=hop,max_block=block,window=s.window,averages=s.averages,mode=s.mode))
         for start in range(0,count,step):
             t,y=run.extract(ch,first+start,min(step,count-start))
             if not np.isfinite(y).all():raise ValueError(f"{ch}: nonfinite recorded samples")
@@ -62,13 +66,21 @@ def channel_report(run,ch,s,lib):
                     a=y[used:];ids=used+np.sort([a.argmin(),a.argmax()]);tt.append(t[ids]);yy.append(y[ids])
             for k in range(0,len(y),block):
                 q=y[k:k+block][None,:]
-                if not engine.submit(start+k,q):raise RuntimeError("Native FFT queue full")
-                submitted+=1;result=engine.wait(submitted,10.)
+                submitted+=1
+                if not hold.submit(start+k,q):raise RuntimeError("Native peak hold queue full")
+                if engine is not hold and not engine.submit(start+k,q):raise RuntimeError("Native FFT queue full")
+                maximum=hold.wait(submitted,10.);result=maximum if engine is hold else engine.wait(submitted,10.)
         if result["amplitude"] is None:raise ValueError("No complete FFT window")
-        f=result["frequency"];amp=result["amplitude"][0]
-        averaged=int(result["info"].averaged);segments=int(result["info"].segments)
+        f=maximum["frequency"];amp=maximum["amplitude"][0].copy();average=result["amplitude"][0].copy()
+        averaged=int(result["info"].averaged);segments=int(maximum["info"].segments)
+        # Include a final end-aligned full window when hop spacing leaves a tail.
+        if (count-n)%hop:
+            _,tail=run.extract(ch,first+count-n,n)
+            with MultiEngine(lib,1,run.fs,n,max_block=n,window=s.window,averages=1) as last:
+                if not last.submit(count-n,tail[None,:]):raise RuntimeError("Final FFT queue full")
+                z=last.wait(1,10.);np.maximum(amp,z["amplitude"][0],out=amp);segments+=1
     points=peaks(f,amp,s.fmin,s.fmax,s.amin,s.amax)
-    return dict(channel=ch,name=run.rows[ch][1],unit=run.rows[ch][3],run=run.path.name,state=run.state,fs=run.fs,first=first,count=count,t=np.concatenate(tt),y=np.concatenate(yy),f=f,amplitude=amp,peaks=points,averaged=averaged,segments=segments,settings=s)
+    return dict(channel=ch,name=run.rows[ch][1],unit=run.rows[ch][3],run=run.path.name,state=run.state,fs=run.fs,first=first,count=count,t=np.concatenate(tt),y=np.concatenate(yy),f=f,amplitude=amp,averaged_amplitude=average,peaks=points,averaged=averaged,segments=segments,settings=s)
 
 def report_rows(run,ids,s,lib):
     bounds(run,s);ids=list(ids)
@@ -81,12 +93,15 @@ def _plot_image(row,fft):
         # Explicitly dark axis ink on the white report, independent of UI theme.
         for axis in ("left","bottom"):
             p.getAxis(axis).setPen(pg.mkPen("#42566e"));p.getAxis(axis).setTextPen(pg.mkPen("#42566e"))
-        p.setTitle("FFT peak amplitude" if fft else "Recorded time waveform",color="#12263e")
+        p.setTitle("FFT — whole-selection peak hold" if fft else "Recorded time waveform",color="#12263e")
         p.setLabel("bottom","Frequency" if fft else "Time",units="Hz" if fft else "s")
         p.setLabel("left","Amplitude",units=unit);p.showGrid(x=True,y=True,alpha=.2)
         p.plot(row["f"] if fft else row["t"],row["amplitude"] if fft else row["y"],pen=pg.mkPen("#1769d2",width=1.2))
         if fft:
-            s=row["settings"];p.setXRange(s.fmin,s.fmax,padding=0)
+            s=row["settings"]
+            if s.mode!=2:
+                p.addLegend();p.plot(row["f"],row["averaged_amplitude"],pen=pg.mkPen("#64748b",width=1,style=QtCore.Qt.PenStyle.DashLine),name="Final selected average");p.plot(row["f"],row["amplitude"],pen=pg.mkPen("#1769d2",width=1.2),name="Whole-selection peak hold")
+            p.setXRange(s.fmin,s.fmax,padding=0)
             pts=row["peaks"]
             if pts:
                 x,y=np.asarray(pts).T;p.addItem(pg.ScatterPlotItem(x,y,size=6,pen=pg.mkPen("#b45309"),brush="#f59e0b"))
@@ -124,7 +139,7 @@ def write_report(rows,pdf=None,parent=None,progress=None):
             font=QtGui.QFont("Segoe UI");font.setPixelSize(13);painter.setFont(font)
             painter.drawText(QtCore.QRectF(25,40,1150,25),QtCore.Qt.AlignmentFlag.AlignLeft,f"Run: {row['run']} | {row['state']} | {row['fs']:g} S/s | samples {row['first']:,}–{row['first']+row['count']-1:,} | Page {page_count}")
             s=row["settings"]
-            painter.drawText(QtCore.QRectF(25,66,1150,24),QtCore.Qt.AlignmentFlag.AlignLeft,f"FFT {2*s.lines} samples | {WINDOWS[s.window]} | {MODES[s.mode]} {row['averaged']}/{s.averages} averages | {s.overlap:g}% overlap | {row['segments']} windows | peak limits {s.fmin:g}–{s.fmax:g} Hz, {s.amin:g}–{s.amax:g} {row['unit']}")
+            painter.drawText(QtCore.QRectF(25,66,1150,24),QtCore.Qt.AlignmentFlag.AlignLeft,f"FFT {2*s.lines} samples | {WINDOWS[s.window]} | Peak hold (whole interval) | {MODES[s.mode]} selected | {s.overlap:g}% overlap | {row['segments']} windows | peak limits {s.fmin:g}–{s.fmax:g} Hz, {s.amin:g}–{s.amax:g} {row['unit']}")
         def table(row,start,stop,y,cols):
             pts=row["peaks"];chunk=pts[start:stop];per=(len(chunk)+cols-1)//cols if chunk else 1
             font=QtGui.QFont("Segoe UI");font.setPixelSize(13);painter.setFont(font);painter.setPen(QtGui.QColor("#12263e"))
@@ -182,7 +197,7 @@ class RecordedBatchDialog(QtWidgets.QDialog):
         for label,val in (("Select all",True),("Select none",False)):
             b=QtWidgets.QPushButton(label);b.clicked.connect(lambda checked=False,v=val:self.select_all(v));row.addWidget(b)
         row.addStretch();self.count=QtWidgets.QLabel("");row.addWidget(self.count)
-        self.note=QtWidgets.QLabel("Uses calibrated recorded data at source rate; no analysis low-pass or resampling. All qualifying local FFT peaks are marked and listed. Long selections use a min/max time-display envelope.");self.note.setWordWrap(True);l.addWidget(self.note)
+        self.note=QtWidgets.QLabel("Uses calibrated recorded data at source rate; no analysis low-pass or resampling. Peak picking uses the maximum amplitude at each frequency across all windows, including the final end-aligned window. The selected final average is a separate trace. Long selections use a min/max time-display envelope.");self.note.setWordWrap(True);l.addWidget(self.note)
         row=QtWidgets.QHBoxLayout();l.addLayout(row);self.pdf=QtWidgets.QPushButton("Generate batch PDF…");self.print=QtWidgets.QPushButton("Batch print…");close=QtWidgets.QPushButton("Close")
         for b in (self.pdf,self.print,close):row.addWidget(b)
         self.pdf.clicked.connect(lambda:self.generate(True));self.print.clicked.connect(lambda:self.generate(False));close.clicked.connect(self.reject)
