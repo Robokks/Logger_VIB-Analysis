@@ -89,3 +89,5 @@ Base 804548a (feature/das-workstation-ui), branch feature/part-01-acquisition. C
 Part 1 correction: continuous disk streaming restored as feature, default 600 s, configurable to 86400 s; short functional CI only. User to run long-duration recording qualification. No merge; Parts 2–7 not started.
 
 Part 2 display increment: live waterfall, snapshot review, manual and range-based automatic peak marks, PDF/printer and Word image + full numeric companion CSV reports. Existing graph properties/overlay/grid retained. Embedded interactive Word cursor and complete multi-run/batch channel UI not yet verified. CI pending.
+
+Part 3 increment: read-only capture range access including interrupted files, run overlay and individual plots, UFF 58/58B via pyuff, CSV/ASCII/MAT/NPZ selected range export, reference check disables failed capture channel. Real NI front-end calibration/module isolation and physical crash/power recovery not qualified; independent UFF vendor interoperability pending. CI pending.

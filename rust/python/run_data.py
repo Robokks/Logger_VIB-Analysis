@@ -1,0 +1,57 @@
+"""Recorded run read-only access and interchange for bounded selected data ranges."""
+import json,pathlib,csv
+import numpy as np
+from scipy.io import savemat
+from acquisition_part1 import load
+class Run:
+    def __init__(self,path):
+        self.path=pathlib.Path(path).resolve()
+        self.meta=json.loads((self.path/"event.json").read_text(encoding="utf-8"))
+        if self.meta.get("format")!="VIB-raw-1":raise ValueError("Unsupported recording")
+        self.fs=float(self.meta["sample_rate_hz"]);self.ids=self.meta["channel_ids"];self.rows={r[0]:r for r in load(self.path/"channels.csv")}
+        if not 1<=len(self.ids)<=160 or len(set(self.ids))!=len(self.ids) or any(i not in self.rows for i in self.ids) or not np.isfinite(self.fs) or self.fs<=0:raise ValueError("Invalid capture metadata")
+        p=self.path/"voltage.f32";size=p.stat().st_size;stride=4*len(self.ids)
+        self.count=size//stride;self.trailing=size%stride
+        self.state=self.meta["state"]
+        if self.state=="COMPLETE" and (self.trailing or self.count!=self.meta["samples_per_channel"]):raise ValueError("Complete recording size mismatch")
+        if self.count<1:raise ValueError("No complete sample rows")
+        self.data=np.memmap(p,dtype="<f4",mode="r",shape=(self.count,len(self.ids)))
+    def extract(self,channel,start=0,count=102400,engineering=True):
+        if channel not in self.ids or start<0 or count<1 or count>2_000_000 or start>=self.count:raise ValueError("Invalid channel or range (max 2M samples per selection)")
+        y=np.array(self.data[start:min(self.count,start+count),self.ids.index(channel)],dtype=np.float64)
+        r=self.rows[channel]
+        if engineering:y=y*float(r[4])/float(r[7])+float(r[5])
+        return np.arange(start,start+len(y))/self.fs,y
+def export_series(path,series,kind="time",binary_uff=False):
+    """Series tuples (name,x,y,unit). Preserve complex ordinates."""
+    p=pathlib.Path(path);ext=p.suffix.lower()
+    if not series:raise ValueError("No data selected")
+    if ext in (".uff",".unv",".58",".58b"):
+        import pyuff
+        sets=[]
+        for i,(name,x,y,unit) in enumerate(series):
+            x=np.asarray(x,dtype=float);y=np.asarray(y)
+            even=len(x)>1 and np.allclose(np.diff(x),x[1]-x[0],rtol=1e-7,atol=1e-12)
+            sets.append(pyuff.prepare_58(binary=int(binary_uff or ext==".58b"),id1=name[:80],func_type=1 if kind=="time" else 0,rsp_node=i+1,rsp_dir=0,ord_data_type=6 if np.iscomplexobj(y) else 4,abscissa_spacing=int(even),abscissa_min=float(x[0]),abscissa_inc=float(x[1]-x[0]) if even else 0.,abscissa_axis_units_lab="s" if kind=="time" else "Hz",ordinate_axis_units_lab=unit[:20],x=x,data=y))
+        pyuff.UFF(str(p)).write_sets(sets,mode="overwrite")
+    elif ext==".mat":
+        savemat(str(p),{f"x{i+1}":x for i,(_,x,_,_) in enumerate(series)}|{f"y{i+1}":y for i,(_,_,y,_) in enumerate(series)}|{"names":np.array([s[0] for s in series],dtype=object),"units":np.array([s[3] for s in series],dtype=object)})
+    elif ext==".npz":
+        np.savez(p,**{f"x{i+1}":x for i,(_,x,_,_) in enumerate(series)},**{f"y{i+1}":y for i,(_,_,y,_) in enumerate(series)},names=np.array([s[0] for s in series]),units=np.array([s[3] for s in series]))
+    elif ext in (".csv",".txt",".asc",".tsv"):
+        with p.open("w",newline="",encoding="utf-8") as f:
+            w=csv.writer(f,dialect=csv.excel if ext==".csv" else csv.excel_tab);w.writerow(["name","x","real","imag","unit"])
+            for name,x,y,unit in series:w.writerows((name,a,b.real,b.imag,unit) for a,b in zip(x,y))
+    else:raise ValueError("Choose UFF, CSV, ASCII, MAT or NPZ")
+def import_uff(path):
+    import pyuff
+    if pathlib.Path(path).stat().st_size>256*1024**2:raise ValueError("UFF file exceeds 256 MiB import limit")
+    u=pyuff.UFF(str(path));sets=u.read_sets();sets=[sets] if isinstance(sets,dict) else sets
+    return [(str(d.get("id1","UFF channel")),np.asarray(d["x"]),np.asarray(d["data"]),str(d.get("ordinate_axis_units_lab",""))) for d in sets if d.get("type")==58]
+def calibrate_row(row,voltage,expected,tolerance):
+    r=list(row);voltage=float(voltage);expected=float(expected);tolerance=float(tolerance)
+    if not all(np.isfinite([voltage,expected,tolerance])) or tolerance<0:raise ValueError("Invalid reference")
+    observed=voltage*float(r[4])/float(r[7])+float(r[5])
+    passed=abs(observed-expected)<=tolerance
+    if not passed:r[6]="0"
+    return r,observed,passed
