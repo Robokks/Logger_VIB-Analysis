@@ -395,3 +395,5 @@ pub mod sine;
 pub mod shock;
 
 pub mod octave;
+
+pub mod filters;
