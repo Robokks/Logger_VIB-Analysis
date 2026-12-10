@@ -2,7 +2,7 @@
 import os,pathlib,socket,sys,threading,time,unittest
 os.environ.setdefault("QT_QPA_PLATFORM","offscreen")
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]/"python"))
-from PySide6 import QtWidgets,QtTest
+from PySide6 import QtWidgets,QtTest,QtCore
 import numpy as np
 from dashboard import Dashboard
 from wave_tcp import Server
@@ -15,9 +15,9 @@ class TestWorkstation(unittest.TestCase):
                 win=Dashboard();win.resize(1280,800);win.show()
                 try:
                     self.assertTrue(server.ready.wait(10));self.assertIsNone(server.error)
-                    win.nav.setCurrentRow(4);win.analysis.setCurrentText(mode);win.port.setValue(server.port)
+                    win.nav.setCurrentIndex(4);win.analysis.setCurrentText(mode);win.port.setValue(server.port)
                     win.config.item(0,4).setText("2");win.config.item(0,1).setText("Reference")
-                    win.connect_btn.click();win.nav.setCurrentRow(page)
+                    win.connect_btn.click();win.nav.setCurrentIndex(page)
                     deadline=time.monotonic()+15
                     while time.monotonic()<deadline:
                         QtTest.QTest.qWait(50)
@@ -32,10 +32,10 @@ class TestWorkstation(unittest.TestCase):
                     elif key=="sine":self.assertAlmostEqual(result[0].frequency_hz,1000.,delta=1);self.assertAlmostEqual(result[1][0]["fundamental_peak"],2.,delta=.03)
                     else:self.assertEqual(result[0].state,2);self.assertTrue(np.isfinite(result[2]["residual_maximax"]).all())
                     QtTest.QTest.qWait(100);self.assertTrue(win.grab().save(f"workstation-{page}.png"))
-                    win.nav.setCurrentRow(0);win.overlay.setCurrentIndex(2);QtTest.QTest.qWait(100)
-                    self.assertEqual(len(win.wave_overlay.getData()[0]),5120)
+                    win.nav.setCurrentIndex(0);win.table.item(1,0).setCheckState(QtCore.Qt.CheckState.Checked);QtTest.QTest.qWait(100)
+                    self.assertEqual(len(win.extra_curves[1][0].getData()[0]),5120)
                     win.freeze.setChecked(True);QtTest.QTest.qWait(100);old=win.displayed[0].seq;QtTest.QTest.qWait(200);self.assertEqual(win.displayed[0].seq,old)
                     win.freeze.setChecked(False);QtTest.QTest.qWait(100);self.assertGreater(win.displayed[0].seq,old)
-                    win.nav.setCurrentRow(6);self.assertGreaterEqual(win.event_table.rowCount(),1)
+                    win.nav.setCurrentIndex(6);self.assertGreaterEqual(win.event_table.rowCount(),1)
                 finally:win.close();server.stop();t.join(5)
 if __name__=="__main__":unittest.main(verbosity=2)

@@ -31,6 +31,16 @@ jobs:
       - run: python tests/test_simulator_dll.py
       - run: python tests/test_endurance_dll.py
       - run: python tests/test_integration_dll.py
+      - name: Real Dashboard startup and UI review regression
+        run: python tests/test_dashboard_review.py
+        env:
+          QT_QPA_PLATFORM: offscreen
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: real-workstation-screenshots
+          path: rust/ui-screenshots/*.png
+          if-no-files-found: warn
       - run: python tests/test_tcp_dashboard.py
         env:
           QT_QPA_PLATFORM: offscreen
@@ -66,6 +76,7 @@ jobs:
             rust/endurance-smoke.json
             rust/dashboard-ci.png
             rust/workstation-*.png
+            rust/ui-screenshots/*.png
             rust/dist/vibration-engine-windows-x64.zip
             rust/dependency-tree.txt
             rust/dll-dependencies.txt

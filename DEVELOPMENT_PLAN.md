@@ -76,3 +76,5 @@ Separate Windows TCP simulator and live PySide6 dashboard on feature/python-live
 
 ## Workstation UI/UX increment
 Separate branch feature/das-workstation-ui: dedicated navigation, persistent connection controls, live waveform/FFT overlay, actual DLL PSD/FRF, sine and selected-channel post-trigger SRS workspaces, channel calibration CSV and diagnostics. Windows CI pending. See rust/docs/WORKSTATION_UI.md for limitations and remaining requirements.
+
+UI review revision: startup legend crash reproduced in runs 71/72; fix, top-tab visual design, dark/light, spectrum controls, multichannel selection/grid and real screenshot regression committed on same feature branch; Windows CI pending.

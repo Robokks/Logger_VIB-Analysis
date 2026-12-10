@@ -3,7 +3,7 @@ import os,pathlib,socket,sys,threading,time,unittest
 os.environ.setdefault("QT_QPA_PLATFORM","offscreen")
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]/"python"))
 import numpy as np
-from PySide6 import QtWidgets,QtTest
+from PySide6 import QtWidgets,QtTest,QtCore
 from wave_tcp import Server,receive,Continuity,Frame,encode,FS,NO_TRIGGER
 from vibration import MultiEngine,load_dll
 from dashboard import Dashboard
@@ -43,7 +43,7 @@ class TestTCP(unittest.TestCase):
             while time.monotonic()<deadline and (win.frame is None or win.frame[1]["amplitude"] is None):QtTest.QTest.qWait(50)
             self.assertIsNotNone(win.frame,win.note.text());self.assertIsNotNone(win.frame[1]["amplitude"])
             QtTest.QTest.qWait(200);self.assertEqual(win.table.rowCount(),8);self.assertEqual(win.state.text(),"CONNECTED")
-            win.channel.setCurrentIndex(3);QtTest.QTest.qWait(200)
+            win.table.item(3,0).setCheckState(QtCore.Qt.CheckState.Checked);win.channel.setCurrentIndex(3);QtTest.QTest.qWait(200)
             self.assertEqual(len(win.wave_line.getData()[0]),5120);self.assertEqual(len(win.spec_line.getData()[0]),1025)
             self.assertEqual(win.spec_line.getData()[1].argmax(),23)
             self.assertTrue(win.grab().save("dashboard-ci.png"))
