@@ -568,8 +568,10 @@ class Dashboard(QtWidgets.QMainWindow):
             rows=self.channel_rows();settings={"transport":self.transport.currentText(),"ns_port":self.ns_port.value(),"ns_data":self.ns_data.text().strip(),"ns_ack":self.ns_ack.text().strip(),"reliable":self.reliable.isChecked() or self.transport.currentText()=="Network Streams","shock_all":self.shock_all.isChecked(),"analysis":self.analysis.currentText(),"reference":self.reference.value()-1,"sine":(self.sine_lo.value(),self.sine_hi.value(),self.sine_band.value(),self.sine_band_mode.currentIndex()),"shock":(self.damping.value()/100,self.shock_lo.value(),self.shock_hi.value(),int(self.div.currentText()),self.duration.value(),self.shock_lp.value(),self.shock_hp.value(),self.shock_dc.isChecked(),self.shock_trend.isChecked())}
             fft=int(self.fft.currentText())
             if not 200<=fft<=32768 or fft%2:raise ValueError("FFT length must be even, 200–32768")
-            if settings["analysis"]=="Swept sine" and self.sine_lo.value()>=self.sine_hi.value():raise ValueError("Sine frequency range is invalid")
-            if settings["analysis"]=="Transient / SRS" and self.shock_lo.value()>=self.shock_hi.value():raise ValueError("SRS frequency range is invalid")
+            from analysis_modes import validate_sine,validate_srs
+            if settings["analysis"]=="Swept sine":validate_sine(*settings["sine"])
+            if settings["analysis"]=="Transient / SRS":
+                damping,lo,hi,div,duration,lp,hp,dc,trend=settings["shock"];validate_srs(damping,lo,hi,div,lp=lp,hp=hp)
             cal=[(float(r[4])/float(r[7]),float(r[5])) for r in rows]
         except ValueError as exc:self.note.setText(str(exc));return
         if self.worker:self.worker.deleteLater()
