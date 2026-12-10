@@ -31,9 +31,23 @@ jobs:
       - run: python tests/test_simulator_dll.py
       - run: python tests/test_endurance_dll.py
       - run: python tests/test_integration_dll.py
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Native C ABI compile
+        run: cl /nologo /std:c11 /W4 /Iinclude tests\abi_smoke.c /Fe:abi_smoke.exe
+      - name: Native C ABI DLL smoke
+        run: .\abi_smoke.exe (Resolve-Path target/release/vibration_engine.dll)
+      - name: Dependency inventory
+        run: |
+          cargo tree --locked | Out-File -Encoding utf8 dependency-tree.txt
+          dumpbin /dependents target/release/vibration_engine.dll | Out-File -Encoding utf8 dll-dependencies.txt
+          Get-Content dependency-tree.txt
+          Get-Content dll-dependencies.txt
       - run: python scripts/package_windows.py
       - run: python scripts/package_windows.py --verify dist/vibration-engine-windows-x64
       - run: python dist/vibration-engine-windows-x64/python/live_demo.py --headless --channels 128 --blocks 4
+      - run: python tests/test_qualification_dll.py
       - uses: actions/upload-artifact@v4
         with:
           name: vibration-engine-windows-x64
@@ -45,4 +59,7 @@ jobs:
             rust/python/*.py
             rust/endurance-smoke.json
             rust/dist/vibration-engine-windows-x64.zip
+            rust/dependency-tree.txt
+            rust/dll-dependencies.txt
+            rust/Cargo.lock
           if-no-files-found: error

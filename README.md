@@ -7,3 +7,7 @@ The Rust library will accept synchronized channel-major waveform blocks and expo
 ## Development plan
 
 See [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md) for the ordered 14-phase roadmap, DLL/ctypes validation gates, communication architecture and qualification status. See [Rust engine](rust/README.md) for the initial API.
+
+## Windows SDK release candidate
+
+Version 0.2.0-rc.1 (C ABI 1). Download the artifact from a passing Windows workflow. See [qualification and FAT/SAT checklist](rust/docs/QUALIFICATION.md), [LabVIEW integration](rust/docs/LABVIEW_INTEGRATION.md), and [endurance procedure](rust/docs/ENDURANCE.md). Synthetic software tests do not establish hardware or production qualification.
