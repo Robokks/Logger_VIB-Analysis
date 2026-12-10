@@ -1,0 +1,13 @@
+[package]
+name = "vibration_engine"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Bounded streaming vibration analysis engine"
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

@@ -1,0 +1,30 @@
+name: Rust vibration engine
+on:
+  push:
+  workflow_dispatch:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --all-targets --release
+      - run: cargo build --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vibration-engine-${{ matrix.os }}
+          path: |
+            rust/target/release/vibration_engine.dll
+            rust/target/release/libvibration_engine.so
+            rust/include/vibration_engine.h
+          if-no-files-found: error
