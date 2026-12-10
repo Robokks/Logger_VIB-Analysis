@@ -1,5 +1,7 @@
 name: Windows synthetic 600s endurance
 on:
+  push:
+    branches: [qualification/600s]
   workflow_dispatch:
     inputs:
       profile:
@@ -32,10 +34,10 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install numpy psutil
       - name: 600-second paced run
-        run: python python/endurance.py --channels ${{ matrix.channels }} --seconds 600 --profile ${{ inputs.profile }} --report endurance-report.json
+        run: python python/endurance.py --channels ${{ matrix.channels }} --seconds 600 --profile ${{ inputs.profile || 'multi' }} --report endurance-report.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: endurance-${{ inputs.profile }}-${{ matrix.channels }}
+          name: endurance-${{ inputs.profile || 'multi' }}-${{ matrix.channels }}
           path: rust/endurance-report.json
           if-no-files-found: warn
