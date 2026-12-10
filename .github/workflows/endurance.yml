@@ -1,0 +1,41 @@
+name: Windows synthetic 600s endurance
+on:
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: "selected = all-channel stats + one FFT; multi = all-channel FFT"
+        required: true
+        type: choice
+        default: selected
+        options:
+          - selected
+          - multi
+permissions:
+  contents: read
+jobs:
+  paced:
+    runs-on: windows-2022
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        channels: [128, 160]
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --release
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install numpy psutil
+      - name: 600-second paced run
+        run: python python/endurance.py --channels ${{ matrix.channels }} --seconds 600 --profile ${{ inputs.profile }} --report endurance-report.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: endurance-${{ inputs.profile }}-${{ matrix.channels }}
+          path: rust/endurance-report.json
+          if-no-files-found: warn
