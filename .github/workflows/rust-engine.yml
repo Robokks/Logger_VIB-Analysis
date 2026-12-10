@@ -28,6 +28,7 @@ jobs:
       - run: python tests/test_math_dll.py
       - run: python tests/test_display_dll.py
       - run: python tests/test_network_dll.py
+      - run: python tests/test_simulator_dll.py
       - uses: actions/upload-artifact@v4
         with:
           name: vibration-engine-windows-x64

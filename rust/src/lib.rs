@@ -403,3 +403,5 @@ pub mod math;
 pub mod display;
 
 pub mod network;
+
+pub mod simulator;
