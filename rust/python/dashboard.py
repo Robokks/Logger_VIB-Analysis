@@ -82,7 +82,8 @@ class Receiver(QtCore.QThread):
                                 event=self.capture.feed(raw,f.data,manual)
                                 self.capture_status=self.capture.status()
                                 if event is not None:self.trigger=event;self.events.append((f.run,event,event/f.fs));self.events=self.events[-1000:]
-                            except Exception as exc:try:self.capture.fail(str(exc))
+                            except Exception as exc:
+                                try:self.capture.fail(str(exc))
                                 except OSError:pass
                                 self.capture_status=self.capture.status();self.failure.emit(str(exc))
                         if not engine.submit(f.first,f.data):raise RuntimeError("DSP queue full")

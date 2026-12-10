@@ -20,6 +20,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install -r python/requirements.txt
+      - run: python -m compileall -q python tests
       - run: python tests/python_dll_test.py
       - run: python tests/test_sine_dll.py
       - run: python tests/test_shock_dll.py

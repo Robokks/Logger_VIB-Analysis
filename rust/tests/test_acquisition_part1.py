@@ -71,7 +71,7 @@ class Part1(unittest.TestCase):
                 w.nav.setCurrentIndex(4);w.arm_btn.click();self.assertTrue(wait(lambda:w.worker.capture_status[0]=="ARMED"))
                 w.menus.actions["fire_event"].trigger();self.assertTrue(wait(lambda:w.worker.capture_status[0]=="COMPLETE",10),str(w.worker.capture_status))
                 p=pathlib.Path(w.worker.capture_status[3]);meta=json.loads((p/"event.json").read_text());self.assertEqual(meta["channel_ids"],["CH001","CH003","CH004"]);self.assertEqual((p/"voltage.f32").stat().st_size,3*20480*4)
-                w.event_mode.setCurrentText("Transient");w.event_threshold.setValue(10);w.arm_btn.click();self.assertTrue(wait(lambda:w.worker.capture_status[0]=="ARMED"))
+                self.assertTrue(wait(lambda:w.arm_btn.isEnabled() and w.event_mode.isEnabled()));w.event_mode.setCurrentText("Transient");w.event_threshold.setValue(10);w.arm_btn.click();self.assertTrue(wait(lambda:w.worker.capture_status[0]=="ARMED"))
                 s.impulse.set();self.assertTrue(wait(lambda:w.worker.capture_status[0]=="COMPLETE",10),str(w.worker.capture_status))
                 capture(w,"part1-event");w.nav.setCurrentIndex(5);capture(w,"part1-channel-setup")
                 w.disconnect_btn.click();self.assertTrue(wait(lambda:not w.worker.isRunning(),8))
