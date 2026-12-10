@@ -416,7 +416,19 @@ class Dashboard(QtWidgets.QMainWindow):
         self.sine_channel=QtWidgets.QComboBox();self.sine_channel.addItem("CH001");l.addWidget(self.sine_channel)
         self.sine_plot,self.sine_line=self.plot("Fundamental peak amplitude vs tracked frequency","Amplitude","Frequency (Hz)",self.COLORS[0]);self.sine_phase,self.sine_phase_line=self.plot("Relative phase","Degrees","Frequency (Hz)",self.COLORS[1])
         l.addWidget(self.sine_plot,1);l.addWidget(self.sine_phase,1);self.sine_values=QtWidgets.QLabel("No valid tracking result");l.addWidget(self.sine_values)
+        b=QtWidgets.QPushButton("Save tracked response CSV");b.clicked.connect(self.save_sine);l.addWidget(b)
         self.empty_plot(self.sine_plot,'Select Swept sine and connect');self.empty_plot(self.sine_phase,'Waiting for valid reference')
+    def save_sine(self):
+        if not self.sine_history:self.note.setText("No valid tracked response");return
+        path,_=QtWidgets.QFileDialog.getSaveFileName(self,"Tracked response","sine.csv","CSV (*.csv)")
+        if path:
+            try:
+                with open(path,"w",newline="",encoding="utf-8") as f:
+                    wr=csv.writer(f);fields=self.sine_history[0][1].dtype.names;wr.writerow(["frequency_hz","channel",*fields])
+                    for hz,rows in self.sine_history:
+                        for i,row in enumerate(rows):wr.writerow([hz,i+1,*[row[k] for k in fields]])
+                self.note.setText("Displayed tracked response exported (latest 2000 windows)")
+            except OSError as e:self.note.setText(str(e))
     def make_shock(self):
         l=self.page();self.shock_note=QtWidgets.QLabel("Select Transient / SRS before connecting. Captures one configured channel from the simulator trigger onward. Pre-trigger recording is not implemented.");self.shock_note.setWordWrap(True);l.addWidget(self.shock_note)
         self.event_wave,self.event_wave_line=self.plot("Triggered event waveform","Acceleration","Time after trigger (s)",self.COLORS[0]);self.srs,self.srs_line=self.plot("Shock response spectrum — absolute acceleration","Amplitude","Natural frequency (Hz)",self.COLORS[2])
