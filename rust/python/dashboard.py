@@ -627,6 +627,8 @@ class Dashboard(QtWidgets.QMainWindow):
         value=self.worker.latest.take()
         if value is not None:self.frame=value
         if self.frame is None:return
+        # Wait for the queued online signal to initialize the channel widgets.
+        if self.state.text()=="CONNECTING":return
         f,r,tr,count,elapsed=self.frame;self.metrics["Blocks"].setText(f"{count:,}");self.metrics["Trigger sample"].setText("—" if tr is None else f"{tr:,}")
         if value is not None:
             s=r["info"].stream
@@ -675,6 +677,8 @@ class Dashboard(QtWidgets.QMainWindow):
         if self.worker and self.worker.isRunning():
             self.worker.stop()
             if not self.worker.wait(7000):event.ignore();self.note.setText("Receiver stopping; close again.");return
+        from run_review import RunReview
+        for dialog in self.findChildren(RunReview):dialog.close()
         event.accept()
 def main():
     p=argparse.ArgumentParser();p.add_argument("--dll");p.add_argument("--host",default="127.0.0.1");p.add_argument("--port",type=int,default=5501);a=p.parse_args()

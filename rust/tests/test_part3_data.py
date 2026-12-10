@@ -9,8 +9,8 @@ class RunDataTest(unittest.TestCase):
             p=pathlib.Path(t);r=defaults();r[0][4]="2";save(p/"channels.csv",r)
             (p/"event.json").write_text(json.dumps({"format":"VIB-raw-1","sample_rate_hz":100,"channel_ids":["CH001","CH003"],"state":"CAPTURING","samples_per_channel":0}))
             y=np.arange(10,dtype="<f4").reshape(5,2);(p/"voltage.f32").write_bytes(y.tobytes()+b"x")
-            run=Run(p);self.assertEqual(run.trailing,1);self.assertEqual(run.count,5);np.testing.assert_array_equal(run.extract("CH001")[1],y[:,0]*2)
-            del run
+            with Run(p) as run:
+                self.assertEqual(run.trailing,1);self.assertEqual(run.count,5);np.testing.assert_array_equal(run.extract("CH001")[1],y[:,0]*2)
     def test_formats(self):
         x=np.arange(32)/100;y=np.sin(2*np.pi*10*x);series=[("CH001",x,y,"g")]
         with tempfile.TemporaryDirectory() as t:
@@ -25,9 +25,10 @@ class RunDataTest(unittest.TestCase):
             script="import os,sys,numpy as np; from acquisition_part1 import EventCapture,defaults; from wave_tcp import Frame,NO_TRIGGER; e=EventCapture(defaults(),2,1000,sys.argv[1],1,'Manual',0,0); x=np.arange(200,dtype=np.float32).reshape(2,100); e.feed(Frame(1,0,0,NO_TRIGGER,1000.,0,x),x,True); os._exit(9)"
             env=dict(os.environ);env["PYTHONPATH"]=str(pathlib.Path(__file__).resolve().parents[1]/"python")
             proc=subprocess.run([sys.executable,"-c",script,tmp],env=env,timeout=20)
-            self.assertEqual(proc.returncode,9);r=Run(next(pathlib.Path(tmp).glob("capture_*")))
-            self.assertEqual(r.count,100);self.assertEqual(r.state,"CAPTURING");self.assertEqual(r.uncheckpointed,100)
-            np.testing.assert_array_equal(r.extract("CH002")[1],np.arange(100,200));del r
+            self.assertEqual(proc.returncode,9)
+            with Run(next(pathlib.Path(tmp).glob("capture_*"))) as r:
+                self.assertEqual(r.count,100);self.assertEqual(r.state,"CAPTURING");self.assertEqual(r.uncheckpointed,100)
+                np.testing.assert_array_equal(r.extract("CH002")[1],np.arange(100,200))
     def test_software_diagnostics(self):
         data=np.array([[0,0],[0,11],[0,1],[0,np.nan]])
         self.assertEqual([r[0] for r in diagnose(data,10,.001)],["FLATLINE SUSPECT","CLIPPING SUSPECT","SIGNAL PRESENT","NONFINITE"])

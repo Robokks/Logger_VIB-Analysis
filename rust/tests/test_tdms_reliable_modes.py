@@ -25,10 +25,12 @@ class Recording(unittest.TestCase):
             with TdmsFile.open(e.path/"waveform.tdms") as f:
                 ch=f["Waveforms"]["CH003"];self.assertEqual(ch.properties["user_name"],"Sensor C");self.assertEqual(ch.properties["direction"],"-Z");self.assertEqual(ch.properties["unit_string"],"m/s²");self.assertAlmostEqual(ch.properties["wf_increment"],.001)
                 np.testing.assert_array_equal(ch[:],y[2]);self.assertEqual([c.name for c in f["Waveforms"].channels()],["CH001","CH003"])
-            r=Run(e.path/"waveform.tdms");self.assertEqual(r.state,"INCOMPLETE");np.testing.assert_array_equal(r.extract("CH003")[1],y[2])
+            with Run(e.path/"waveform.tdms") as r:
+                self.assertEqual(r.state,"INCOMPLETE");np.testing.assert_array_equal(r.extract("CH003")[1],y[2])
             with (e.path/"waveform.tdms").open("ab") as f:f.write(b"TDSm incomplete tail")
             original=(e.path/"waveform.tdms").stat().st_size
-            r=Run(e.path);self.assertGreater(r.trailing,0);np.testing.assert_array_equal(r.extract("CH003")[1],y[2]);self.assertEqual((e.path/"waveform.tdms").stat().st_size,original);del r
+            with Run(e.path) as r:
+                self.assertGreater(r.trailing,0);np.testing.assert_array_equal(r.extract("CH003")[1],y[2]);self.assertEqual((e.path/"waveform.tdms").stat().st_size,original)
     def test_failed_segment_never_advances_checkpoint(self):
         with tempfile.TemporaryDirectory() as tmp:
             e=EventCapture(defaults(),2,1000,tmp,.2,"Manual",0,0,storage="TDMS engineering",durable=True)
@@ -40,13 +42,15 @@ class Recording(unittest.TestCase):
                 with self.assertRaises(OSError):e.feed(Frame(1,1,50,NO_TRIGGER,1000.,0,x),x)
             e.fail("Simulated disk write failure")
             self.assertEqual(e.committed_bytes,before);self.assertEqual(e.committed_count,50)
-            run=Run(e.path);self.assertEqual(run.state,"FAULT");self.assertEqual(run.count,50);np.testing.assert_array_equal(run.extract("CH002")[1],x[1]);del run
+            with Run(e.path) as run:
+                self.assertEqual(run.state,"FAULT");self.assertEqual(run.count,50);np.testing.assert_array_equal(run.extract("CH002")[1],x[1])
     def test_tdms_abrupt_process_exit(self):
         with tempfile.TemporaryDirectory() as tmp:
             script="import os,sys,numpy as np; from acquisition_part1 import EventCapture,defaults; from wave_tcp import Frame,NO_TRIGGER; e=EventCapture(defaults(),2,1000,sys.argv[1],1,'Manual',0,0,storage='TDMS engineering'); x=np.arange(200,dtype=np.float32).reshape(2,100); e.feed(Frame(1,0,0,NO_TRIGGER,1000.,0,x),x,True); os._exit(9)"
             env=dict(os.environ);env["PYTHONPATH"]=str(pathlib.Path(__file__).resolve().parents[1]/"python")
             self.assertEqual(subprocess.run([sys.executable,"-c",script,tmp],env=env,timeout=20).returncode,9)
-            r=Run(next(pathlib.Path(tmp).glob("capture_*")));self.assertEqual(r.count,100);np.testing.assert_array_equal(r.extract("CH002")[1],np.arange(100,200));del r
+            with Run(next(pathlib.Path(tmp).glob("capture_*"))) as r:
+                self.assertEqual(r.count,100);np.testing.assert_array_equal(r.extract("CH002")[1],np.arange(100,200))
     def test_final_checkpoint_failure_not_complete(self):
         with tempfile.TemporaryDirectory() as tmp:
             e=EventCapture(defaults(),2,1000,tmp,.1,"Manual",0,0,storage="TDMS engineering",durable=True)
@@ -54,7 +58,9 @@ class Recording(unittest.TestCase):
             e.feed(Frame(1,0,0,NO_TRIGGER,1000.,0,x),x,True)
             with patch.object(e,"checkpoint",side_effect=OSError("Simulated checkpoint failure")):
                 with self.assertRaisesRegex(OSError,"checkpoint"):e.feed(Frame(1,1,50,NO_TRIGGER,1000.,0,x),x)
-            self.assertEqual(e.state,"FAULT");run=Run(e.path);self.assertEqual(run.count,50);self.assertNotEqual(run.state,"COMPLETE");run.close()
+            self.assertEqual(e.state,"FAULT")
+            with Run(e.path) as run:
+                self.assertEqual(run.count,50);self.assertNotEqual(run.state,"COMPLETE")
     def test_crc_and_sequence_fail_loudly(self):
         f=Frame(1,0,0,NO_TRIGGER,1000.,0,np.ones((2,4),np.float32));h,p=encode(f)
         a,b=socket.socketpair()
@@ -89,7 +95,8 @@ class Recording(unittest.TestCase):
                     rx.capture_command("arm",dict(rows=defaults(),folder=tmp,seconds=.1,mode="Manual",channel=0,threshold=0,storage="TDMS engineering"));rx.capture_command("fire");rx.start()
                     self.assertTrue(rx.wait(15000));thread.join(8);self.assertFalse(thread.is_alive());self.assertFalse(errors,errors);self.assertEqual(acks,[(7,1,10)])
                     self.assertIn("CRC" if crc_bad else "sample index",rx.pipeline.failure)
-                    run=Run(rx.capture_status[3]);self.assertEqual(run.state,"INCOMPLETE");self.assertEqual(run.count,10);np.testing.assert_array_equal(run.extract("CH001")[1],x[0]);run.close()
+                    with Run(rx.capture_status[3]) as run:
+                        self.assertEqual(run.state,"INCOMPLETE");self.assertEqual(run.count,10);np.testing.assert_array_equal(run.extract("CH001")[1],x[0])
                 finally:rx.stop();rx.wait(15000)
     def test_slow_disk_slow_dsp_reconnect_every_sample(self):
         from tdms_recording import TdmsSegments
@@ -108,16 +115,17 @@ class Recording(unittest.TestCase):
                     self.assertTrue(server.ready.wait(10));rx.port=server.port
                     rx.capture_command("arm",dict(rows=rows,folder=tmp,seconds=.8,mode="Manual",channel=0,threshold=0,storage="TDMS engineering"));rx.capture_command("fire");rx.start()
                     self.assertTrue(wait(lambda:rx.capture_status[0] in ("COMPLETE","FAULT"),30),str(rx.capture_status));self.assertEqual(rx.capture_status[0],"COMPLETE",str(rx.capture_status))
-                    r=Run(rx.capture_status[3]);self.assertEqual(r.count,81920);self.assertEqual(len(r.ids),128);self.assertEqual(r.meta["first_sample"],0)
-                    oracle=Signals(128,FS,"Broadband random")
-                    with TdmsFile.open(r.path/"waveform.tdms") as f:
-                        actual=f["Waveforms"]
-                        for i in range(16):
-                            expect=oracle.block(i*5120,5120);expect[2]=expect[2]*np.float32(2)+np.float32(.5)
-                            for j,ch in enumerate(r.ids):np.testing.assert_array_equal(actual[ch][i*5120:(i+1)*5120],expect[j])
-                    self.assertGreaterEqual(rx.pipeline.reconnects,1);self.assertGreater(rx.pipeline.skipped,0);self.assertIsNone(rx.pipeline.failure)
-                    self.assertGreaterEqual(server.replays,1);self.assertLessEqual(rx.pipeline.raw.qsize(),8);self.assertGreaterEqual(server.replay.high_water,2);self.assertLessEqual(server.replay.high_water,8)
-                    print(f"128-channel replay: {r.count*128:,} samples identical, partial={partial}, analysis skips={rx.pipeline.skipped}, reconnects={rx.pipeline.reconnects}",flush=True)
+                    with Run(rx.capture_status[3]) as r:
+                        self.assertEqual(r.count,81920);self.assertEqual(len(r.ids),128);self.assertEqual(r.meta["first_sample"],0)
+                        oracle=Signals(128,FS,"Broadband random")
+                        with TdmsFile.open(r.path/"waveform.tdms") as f:
+                            actual=f["Waveforms"]
+                            for i in range(16):
+                                expect=oracle.block(i*5120,5120);expect[2]=expect[2]*np.float32(2)+np.float32(.5)
+                                for j,ch in enumerate(r.ids):np.testing.assert_array_equal(actual[ch][i*5120:(i+1)*5120],expect[j])
+                        self.assertGreaterEqual(rx.pipeline.reconnects,1);self.assertGreater(rx.pipeline.skipped,0);self.assertIsNone(rx.pipeline.failure)
+                        self.assertGreaterEqual(server.replays,1);self.assertLessEqual(rx.pipeline.raw.qsize(),8);self.assertGreaterEqual(server.replay.high_water,2);self.assertLessEqual(server.replay.high_water,8)
+                        print(f"128-channel replay: {r.count*128:,} samples identical, partial={partial}, analysis skips={rx.pipeline.skipped}, reconnects={rx.pipeline.reconnects}",flush=True)
                 finally:
                     rx.stop();self.assertTrue(rx.wait(15000));server.stop();thread.join(12)
     def test_real_128_channel_modes(self):

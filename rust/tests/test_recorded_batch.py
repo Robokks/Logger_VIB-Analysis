@@ -17,6 +17,23 @@ def load_pdf(path):
     buf=QtCore.QBuffer();buf.setData(QtCore.QByteArray(path.read_bytes()));buf.open(QtCore.QIODevice.OpenModeFlag.ReadOnly)
     doc=QtPdf.QPdfDocument();doc.load(buf);return doc,buf
 class RecordedBatch(unittest.TestCase):
+    def test_review_closes_persistent_reader(self):
+        from run_review import RunReview
+        app=QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        with tempfile.TemporaryDirectory() as tmp:
+            e=EventCapture(defaults(),1,1000,tmp,.1,"Manual",0,0,storage="TDMS engineering")
+            x=np.arange(100,dtype=np.float32)[None,:]
+            e.feed(Frame(1,0,0,NO_TRIGGER,1000.,0,x),x,True)
+            w=Dashboard()
+            try:
+                for cls,action in ((RunReview,lambda dlg:dlg.close()),(OfflineReview,lambda dlg:dlg.reject()),(OfflineReview,lambda dlg:w.close())):
+                    dlg=cls(w);run=Run(e.path);dlg.runs.append(run);dlg.show();app.processEvents()
+                    action(dlg);app.processEvents()
+                    self.assertTrue(run.closed);self.assertIsNone(run._tdms_reader);self.assertEqual(dlg.runs,[])
+                    with self.assertRaisesRegex(ValueError,"closed"):run.extract("CH001",0,10)
+                    src=e.path/"waveform.tdms";dest=e.path/"renamed.tdms";src.rename(dest);dest.rename(src)
+                    run.close();dlg.close()
+            finally:w.close()
     def test_whole_run_burst_and_persistent_tdms(self):
         from nptdms import TdmsFile
         from datetime import datetime
@@ -91,5 +108,5 @@ class RecordedBatch(unittest.TestCase):
             whole=next(report_rows(run,["CH003"],dlg.settings(),lib));self.assertEqual(whole["count"],run.count);self.assertEqual(whole["peaks"],out[2]["peaks"])
             dlg.select_all(False);self.assertFalse(dlg.pdf.isEnabled());self.assertFalse(dlg.print.isEnabled())
             with self.assertRaises(ValueError):bounds(run,Settings(seconds=.1,fmax=999999))
-            dlg.close();v.runs.clear();del run;v.close();w.close();app.processEvents()
+            dlg.close();v.close();run.close();w.close();app.processEvents()
 if __name__=="__main__":unittest.main(verbosity=2)

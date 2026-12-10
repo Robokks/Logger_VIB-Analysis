@@ -5,6 +5,16 @@ from scipy.io import savemat
 from acquisition_part1 import load
 class Run:
     def __init__(self,path):
+        self._tdms_reader=None;self._tdms_channels={};self.recovery=None;self.data=None;self.closed=False
+        try:self._open(path)
+        except BaseException:
+            self.close()
+            raise
+    def __enter__(self):
+        if self.closed:raise ValueError("Recording is closed")
+        return self
+    def __exit__(self,*exc):self.close()
+    def _open(self,path):
         self.path=pathlib.Path(path).resolve()
         if self.path.suffix.lower()==".tdms":self.path=self.path.parent
         self.meta=json.loads((self.path/"event.json").read_text(encoding="utf-8"))
@@ -43,6 +53,7 @@ class Run:
         if self.count<1:raise ValueError("No complete sample rows")
         self.data=np.memmap(p,dtype="<f4",mode="r",shape=(self.count,len(self.ids)))
     def close(self):
+        self.closed=True
         reader=getattr(self,"_tdms_reader",None)
         if reader is not None:reader.close();self._tdms_reader=None;self._tdms_channels={}
         recovery=getattr(self,"recovery",None)
@@ -66,6 +77,7 @@ class Run:
             n=min(2_000_000,count-i);_,q=self.extract(channel,start+i,n,engineering);y[i:i+n]=q
         return np.arange(start,start+count)/self.fs,y
     def extract(self,channel,start=0,count=102400,engineering=True):
+        if self.closed:raise ValueError("Recording is closed")
         if channel not in self.ids or start<0 or count<1 or count>2_000_000 or start>=self.count:raise ValueError("Invalid channel or range (max 2M samples per selection)")
         if self.tdms:
             if not engineering:raise ValueError("TDMS contains engineering units only")

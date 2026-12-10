@@ -17,7 +17,9 @@ def wait(pred,seconds=15):
     QtWidgets.QApplication.processEvents()
     return bool(pred())
 def capture(win,name):
-    OUT.mkdir(exist_ok=True);QtTest.QTest.qWait(180)
+    OUT.mkdir(exist_ok=True);end=time.monotonic()+.18
+    while time.monotonic()<end:
+        QtWidgets.QApplication.processEvents();time.sleep(.01)
     assert win.grab().save(str(OUT/(name+".png")))
 class TestDashboardReview(unittest.TestCase):
     @classmethod
@@ -49,7 +51,7 @@ class TestDashboardReview(unittest.TestCase):
         win=Dashboard();win.resize(1500,940);win.show()
         try:
             self.assertTrue(server.ready.wait(10));win.port.setValue(server.port)
-            win.connect_btn.click();self.assertTrue(wait(lambda:win.displayed is not None and win.displayed[1]["amplitude"] is not None),win.note.text())
+            win.connect_btn.click();self.assertTrue(wait(lambda:win.state.text()=="CONNECTED" and win.displayed is not None and win.displayed[1]["amplitude"] is not None),win.note.text())
             self.assertFalse(win.connect_btn.isEnabled());self.assertEqual(win.state.text(),"CONNECTED")
             self.assertEqual(win.selected(),[0]);self.assertIn("1,000.00 Hz",win.cursor_value.text())
             win.all_btn.click();self.assertEqual(len(win.selected()),20)

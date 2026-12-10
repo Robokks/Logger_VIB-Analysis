@@ -15,9 +15,15 @@ class RunReview(PlotReview):
         self.all_channels=QtWidgets.QCheckBox("All captured channels");bar.addWidget(self.all_channels)
         batch=QtWidgets.QPushButton("Recorded batch time + FFT…");batch.clicked.connect(self.recorded_batch);bar.addWidget(batch)
         self.info=QtWidgets.QLabel("Choose a capture folder; incomplete captures are read-only and flagged.");self.info.setWordWrap(True);self.layout().insertWidget(1,self.info)
+    def close_runs(self):
+        runs,self.runs=self.runs,[]
+        for run in runs:run.close()
     def closeEvent(self,event):
-        self.runs.clear()
+        self.close_runs()
         super().closeEvent(event)
+    def done(self,result):
+        self.close_runs()
+        super().done(result)
     def fail(self,e):self.info.setText(str(e))
     def add_run(self):
         p=QtWidgets.QFileDialog.getExistingDirectory(self,"Capture folder")

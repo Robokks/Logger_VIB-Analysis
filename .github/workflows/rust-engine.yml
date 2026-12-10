@@ -23,31 +23,47 @@ jobs:
       - run: python -m compileall -q python tests
         id: syntax
       - run: python tests/python_dll_test.py
+        if: ${{ !cancelled() && steps.syntax.outcome == 'success' }}
       - run: python tests/test_sine_dll.py
+        if: ${{ !cancelled() && steps.syntax.outcome == 'success' }}
       - run: python tests/test_shock_dll.py
+        if: ${{ !cancelled() && steps.syntax.outcome == 'success' }}
       - run: python tests/test_octave_dll.py
+        if: ${{ !cancelled() && steps.syntax.outcome == 'success' }}
       - run: python tests/test_filters_dll.py
+        if: ${{ !cancelled() && steps.syntax.outcome == 'success' }}
       - run: python tests/test_math_dll.py
+        if: ${{ !cancelled() && steps.syntax.outcome == 'success' }}
       - run: python tests/test_display_dll.py
+        if: ${{ !cancelled() && steps.syntax.outcome == 'success' }}
       - run: python tests/test_network_dll.py
+        if: ${{ !cancelled() && steps.syntax.outcome == 'success' }}
       - run: python tests/test_simulator_dll.py
+        if: ${{ !cancelled() && steps.syntax.outcome == 'success' }}
       - run: python tests/test_endurance_dll.py
+        if: ${{ !cancelled() && steps.syntax.outcome == 'success' }}
       - run: python tests/test_integration_dll.py
+        if: ${{ !cancelled() && steps.syntax.outcome == 'success' }}
       - name: Real Dashboard startup and UI review regression
+        if: ${{ !cancelled() && steps.syntax.outcome == 'success' }}
         run: python tests/test_dashboard_review.py
         env:
           QT_QPA_PLATFORM: windows
       - name: Desktop menus and Graph Properties regression
+        if: ${{ !cancelled() && steps.syntax.outcome == 'success' }}
         run: python tests/test_graph_menus.py
         env:
           QT_QPA_PLATFORM: windows
       - run: python tests/test_tcp_dashboard.py
+        if: ${{ !cancelled() && steps.syntax.outcome == 'success' }}
         env:
           QT_QPA_PLATFORM: windows
       - run: python tests/test_workstation_ui.py
+        if: ${{ !cancelled() && steps.syntax.outcome == 'success' }}
         env:
           QT_QPA_PLATFORM: windows
       - name: Integrated offline workstation startup
+        if: ${{ !cancelled() && steps.syntax.outcome == 'success' }}
         run: python tests/test_integrated_workbench.py
         env:
           QT_QPA_PLATFORM: windows
@@ -72,11 +88,17 @@ jobs:
         env:
           QT_QPA_PLATFORM: windows
       - run: python tests/test_part7_math.py
+        if: ${{ !cancelled() && steps.syntax.outcome == 'success' }}
       - run: python tests/test_live_srs_preprocessing.py
+        if: ${{ !cancelled() && steps.syntax.outcome == 'success' }}
       - run: python tests/test_part6_transient.py
+        if: ${{ !cancelled() && steps.syntax.outcome == 'success' }}
       - run: python tests/test_source_rate.py
+        if: ${{ !cancelled() && steps.syntax.outcome == 'success' }}
       - run: python tests/test_part5_random.py
+        if: ${{ !cancelled() && steps.syntax.outcome == 'success' }}
       - run: python tests/test_part4_sine.py
+        if: ${{ !cancelled() && steps.syntax.outcome == 'success' }}
       - run: python tests/test_part3_data.py
         if: ${{ !cancelled() && steps.syntax.outcome == 'success' }}
       - name: Part 2 plot reports and picking
@@ -96,22 +118,30 @@ jobs:
           path: rust/ui-screenshots/*.png
           if-no-files-found: warn
       - uses: ilammy/msvc-dev-cmd@v1
+        if: ${{ !cancelled() && steps.syntax.outcome == 'success' }}
         with:
           arch: x64
       - name: Native C ABI compile
+        if: ${{ !cancelled() && steps.syntax.outcome == 'success' }}
         run: cl /nologo /std:c11 /W4 /Iinclude tests\abi_smoke.c /Fe:abi_smoke.exe
       - name: Native C ABI DLL smoke
+        if: ${{ !cancelled() && steps.syntax.outcome == 'success' }}
         run: .\abi_smoke.exe (Resolve-Path target/release/vibration_engine.dll)
       - name: Dependency inventory
+        if: ${{ !cancelled() && steps.syntax.outcome == 'success' }}
         run: |
           cargo tree --locked | Out-File -Encoding utf8 dependency-tree.txt
           dumpbin /dependents target/release/vibration_engine.dll | Out-File -Encoding utf8 dll-dependencies.txt
           Get-Content dependency-tree.txt
           Get-Content dll-dependencies.txt
       - run: python scripts/package_windows.py
+        if: ${{ !cancelled() && steps.syntax.outcome == 'success' }}
       - run: python scripts/package_windows.py --verify dist/vibration-engine-windows-x64
+        if: ${{ !cancelled() && steps.syntax.outcome == 'success' }}
       - run: python dist/vibration-engine-windows-x64/python/live_demo.py --headless --channels 128 --blocks 4
+        if: ${{ !cancelled() && steps.syntax.outcome == 'success' }}
       - run: python tests/test_qualification_dll.py
+        if: ${{ !cancelled() && steps.syntax.outcome == 'success' }}
       - uses: actions/upload-artifact@v4
         with:
           name: vibration-engine-windows-x64

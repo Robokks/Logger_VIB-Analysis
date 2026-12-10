@@ -23,7 +23,7 @@ class OfflineFixes(unittest.TestCase):
             x=self.x[:,i*5120:(i+1)*5120];e.feed(Frame(1,i,i*5120,NO_TRIGGER,self.fs,0,x),x,True)
         self.v=OfflineReview(self.w);self.v.runs=[Run(e.path)];self.v.channel.setCurrentText("CH002");self.v.seconds.setValue(.3);self.v.show();self.app.processEvents()
     def tearDown(self):
-        self.v.runs.clear();self.v.close();self.w.close();self.app.processEvents();self.tmp.cleanup()
+        self.v.close();self.w.close();self.app.processEvents();self.tmp.cleanup()
     def test_sine_srs_validation_messages(self):
         from analysis_modes import validate_sine,validate_srs
         for args,msg in [((0,1000,10,0,102400),"lower frequency"),((100,50,10,0,102400),"upper frequency"),((100,30000,10,0,102400),"sample rate/4"),((100,1000,100,0,102400),"fixed bandwidth"),((100,1000,100,1,102400),"proportional bandwidth")]:
@@ -59,8 +59,8 @@ class OfflineFixes(unittest.TestCase):
         p=self.w.wave;line=self.w.wave_line;self.w.graphs.data(p,line,np.arange(5),np.arange(5),"CH001","Live")
         self.w.nav.setCurrentIndex(0);self.app.processEvents()
         live=PlotReview(self.w);self.assertTrue(live.plots);live.close()
-        v=OfflineReview(self.w);self.assertFalse(v.plots);v.runs=list(self.v.runs);v.channel.setCurrentText("CH002");v.seconds.setValue(.3);v.sine()
-        self.assertTrue(v.plots,v.info.text());self.assertIn(v.pick.currentText(),v.plots);self.assertEqual(v.tabs.currentWidget(),v.plots[v.pick.currentText()]);v.runs.clear();v.close()
+        v=OfflineReview(self.w);self.assertFalse(v.plots);v.runs=[Run(r.path) for r in self.v.runs];v.channel.setCurrentText("CH002");v.seconds.setValue(.3);v.sine()
+        self.assertTrue(v.plots,v.info.text());self.assertIn(v.pick.currentText(),v.plots);self.assertEqual(v.tabs.currentWidget(),v.plots[v.pick.currentText()]);v.close()
     def test_processed_complex(self):
         v=self.v;x=np.arange(4.);a=np.array([1+2j,2+3j,3+4j,4+5j]);v.processed=[("H1",x,a,""),("CSD",x,a*2,"")];v.refresh_series();v.math_mode.setCurrentIndex(1);v.math_op.setCurrentText("Multiply");v.math_value.setValue(2);v.math_imag.setValue(1);v.math_apply()
         np.testing.assert_allclose(v.processed[-1][2],a*(2+1j));v.math_a.setCurrentIndex(0);v.math_b.setCurrentIndex(1);v.math_operand.setCurrentIndex(1);v.math_op.setCurrentText("Add");v.math_apply();np.testing.assert_allclose(v.processed[-1][2],3*a);np.testing.assert_array_equal(v.processed[0][2],a)
