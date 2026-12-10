@@ -37,24 +37,46 @@ class OfflineReview(RunReview):
         mathbox=QtWidgets.QWidget();mf=QtWidgets.QGridLayout(mathbox);self.analysis_tabs.addTab(mathbox,"Math")
         self.math_op=QtWidgets.QComboBox();self.math_op.addItems(["Add","Subtract","Multiply","Divide","Power","Integrate","Differentiate","Sin","Cos","Tan","Asin","Acos","Atan","Sinh","Cosh","Tanh","Asinh","Acosh","Atanh","Abs","Sqrt","Log","Exp","Smooth","Polynomial fit","Remove polynomial trend","Remove spikes","Copy","Append","Extract","Repair","Replace","Low-pass","High-pass","Band-pass","Band-stop"])
         self.math_operand=QtWidgets.QComboBox();self.math_operand.addItems(["Constant","Reference channel"])
-        self.math_value=self.number(-1e9,1e9,1);self.math_width=self.number(1,10001,5);self.math_degree=self.number(0,8,2);self.math_order=self.number(1,12,4)
+        self.math_low=self.number(.01,100000,100);self.math_high=self.number(.01,100000,1000);self.math_imag=self.number(-1e9,1e9,0);self.math_mode=QtWidgets.QComboBox();self.math_mode.addItems(["Recorded waveform","Processed / imported series"]);self.math_a=QtWidgets.QComboBox();self.math_b=QtWidgets.QComboBox();self.math_series=[];self.math_value=self.number(-1e9,1e9,1);self.math_width=self.number(1,10001,5);self.math_degree=self.number(0,8,2);self.math_order=self.number(1,12,4)
         self.math_family=QtWidgets.QComboBox();self.math_family.addItems(["Butterworth","Bessel"]);self.math_start=self.number(0,2000000,0);self.math_count=self.number(0,2000000,100)
-        for i,(name,v) in enumerate([("Operation",self.math_op),("Operand",self.math_operand),("Constant/threshold",self.math_value),("Width",self.math_width),("Degree",self.math_degree),("Filter order",self.math_order),("Family",self.math_family),("Start sample",self.math_start),("Count",self.math_count)]):mf.addWidget(QtWidgets.QLabel(name),2*(i//5),i%5);mf.addWidget(v,2*(i//5)+1,i%5)
-        self.derived=None;self.use_derived=QtWidgets.QCheckBox("Use derived signal for offline analysis");mf.addWidget(self.use_derived,4,0,1,2)
-        b=QtWidgets.QPushButton("Apply math");b.clicked.connect(self.math_apply);mf.addWidget(b,4,2)
-        b=QtWidgets.QPushButton("Run trusted routine…");b.clicked.connect(self.math_routine);mf.addWidget(b,4,3,1,2)
+        for i,(name,v) in enumerate([("Operation",self.math_op),("Operand",self.math_operand),("Constant/threshold",self.math_value),("Width",self.math_width),("Degree",self.math_degree),("Filter order",self.math_order),("Family",self.math_family),("Start sample",self.math_start),("Count",self.math_count),("Low / HP cutoff Hz",self.math_low),("High / LP cutoff Hz",self.math_high),("Imaginary constant",self.math_imag)]):mf.addWidget(QtWidgets.QLabel(name),2*(i//5),i%5);mf.addWidget(v,2*(i//5)+1,i%5)
+        self.derived=None;self.use_derived=QtWidgets.QCheckBox("Use derived signal for offline analysis");mf.addWidget(self.use_derived,8,0,1,2)
+        mf.addWidget(self.math_mode,6,0,1,2);mf.addWidget(self.math_a,6,2);mf.addWidget(self.math_b,6,3);b=QtWidgets.QPushButton("Refresh series");b.clicked.connect(self.refresh_series);mf.addWidget(b,6,4);self.math_mode.currentIndexChanged.connect(self.refresh_series);self.analysis_tabs.currentChanged.connect(lambda i:self.refresh_series() if i==3 else None)
+        b=QtWidgets.QPushButton("Apply math");b.clicked.connect(self.math_apply);mf.addWidget(b,8,2)
+        b=QtWidgets.QPushButton("Run trusted routine…");b.clicked.connect(self.math_routine);mf.addWidget(b,8,3,1,2)
     def math_source(self):
         if len(self.runs)!=1:raise ValueError("Select exactly one recording for math")
         r=self.runs[0];x=self.wave_pair(r,derived=False);return r,x
     def set_derived(self,r,y):
         self.derived=(r.path,r.fs,np.array(y));t=np.arange(len(y))/r.fs;name="Derived "+self.math_op.currentText()
-        self.processed=[(name,t,y,r.rows[self.channel.currentText()][3])]
+        self.processed.append((name,t,y,r.rows[self.channel.currentText()][3]));self.refresh_series()
         self.add_plot(name,[(name,t,np.abs(y) if np.iscomplexobj(y) else y)]);self.info.setText("Derived data ready; original recording unchanged.")
+    def refresh_series(self,*args):
+        old=[c.currentIndex() for c in (self.math_a,self.math_b)];self.math_series=list(self.input_series)+list(self.processed)
+        for c,i in zip((self.math_a,self.math_b),old):
+            c.clear();c.addItems([q[0] for q in self.math_series]);c.setCurrentIndex(min(max(i,0),len(self.math_series)-1))
+    def math_options(self):
+        op=self.math_op.currentText();lo=self.math_low.value();hi=self.math_high.value()
+        return dict(value=complex(self.math_value.value(),self.math_imag.value()) if self.math_imag.value() else self.math_value.value(),width=int(self.math_width.value()),degree=int(self.math_degree.value()),lo=hi if op=="Low-pass" else lo,hi=hi,order=int(self.math_order.value()),family=self.math_family.currentText(),start=int(self.math_start.value()),count=int(self.math_count.value()))
     def math_apply(self):
         try:
-            r,x=self.math_source();a=x[1];b=x[0] if self.math_operand.currentIndex()==1 else None
-            y=operate(a,r.fs,self.math_op.currentText(),b,self.math_value.value(),int(self.math_width.value()),int(self.math_degree.value()),self.hp.value() if self.math_op.currentText().startswith("Band") else self.lp.value(),self.lp.value(),int(self.math_order.value()),self.math_family.currentText(),int(self.math_start.value()),int(self.math_count.value()))
-            self.set_derived(r,y)
+            op=self.math_op.currentText();opts=self.math_options()
+            if self.math_mode.currentIndex()==1:
+                if not self.math_series:raise ValueError("Analyze or import data first")
+                name,x,a,unit=self.math_series[self.math_a.currentIndex()];x=np.asarray(x);a=np.asarray(a);b=None
+                if op in ("Low-pass","High-pass","Band-pass","Band-stop"):raise ValueError("Time-domain filters require recorded waveform input")
+                if self.math_operand.currentIndex()==1:
+                    _,bx,b,_=self.math_series[self.math_b.currentIndex()]
+                    if op not in ("Append","Replace") and (x.shape!=np.shape(bx) or not np.allclose(x,bx)):raise ValueError("Series must share abscissa")
+                uniform=len(x)>1 and x[1]>x[0] and np.allclose(np.diff(x),x[1]-x[0])
+                if not uniform and op in ("Integrate","Differentiate","Append"):raise ValueError("Operation requires equally spaced increasing abscissa")
+                fs=1/(x[1]-x[0]) if uniform else 1.
+                y=operate(a,fs,op,b,**opts);start=opts["start"] if op=="Extract" else 0
+                xx=x[start:start+len(y)] if start+len(y)<=len(x) else x[0]+np.arange(len(y))/fs
+                label="Derived "+op+" — "+name;self.processed.append((label,xx,y,unit if op in ("Add","Subtract","Copy","Extract","Smooth","Replace","Repair") else ""));self.add_plot(label,[(label,xx,np.abs(y) if np.iscomplexobj(y) else y)]);self.refresh_series();self.info.setText("Processed math complete; complex values preserved.")
+            else:
+                r,x=self.math_source();a=x[1];b=x[0] if self.math_operand.currentIndex()==1 else None
+                y=operate(a,r.fs,op,b,**opts);self.set_derived(r,y)
         except Exception as e:self.fail(e)
     def math_routine(self):
         import shlex
@@ -89,7 +111,7 @@ class OfflineReview(RunReview):
                 if self.tolerance is not None:
                     curves.extend((name,self.tolerance[:,0],self.tolerance[:,i]) for i,name in enumerate(("Reference","Lower tolerance","Upper tolerance"),1))
                 self.add_plot(r.path.name+" SRS",curves)
-            self.info.setText("Offline transient and all SRS components ready")
+            self.refresh_series();self.info.setText("Offline transient and all SRS components ready")
         except Exception as e:self.fail(e)
     def random(self):
         try:
@@ -101,7 +123,7 @@ class OfflineReview(RunReview):
                 for name,x,y,unit in p:
                     label=r.path.name+" "+name;self.processed.append((label,x,y,unit));self.add_plot(label,[(name,x,np.abs(y) if np.iscomplexobj(y) else y)])
                     if name=="FRF H1":self.add_plot(label+" Nyquist",[("H1",y.real,y.imag)])
-            self.info.setText("Random results ready. Peak hold does not produce reference cross estimates.")
+            self.refresh_series();self.info.setText("Random results ready. Peak hold does not produce reference cross estimates.")
         except Exception as e:self.fail(e)
     def number(self,lo,hi,v):
         n=QtWidgets.QDoubleSpinBox();n.setRange(lo,hi);n.setDecimals(2);n.setValue(v);return n
@@ -119,7 +141,7 @@ class OfflineReview(RunReview):
             f,a=concat_sine(results);ch=a[:,1]
             self.processed=[(k,f,ch[k],u) for k,u in [("fundamental_peak",""),("fundamental_rms",""),("broadband_rms",""),("phase_rad","rad"),("transmissibility","ratio")]]
             self.add_plot("Tracked response",[(k,f,ch[k]) for k in ("fundamental_rms","broadband_rms")]);self.add_plot("Phase", [("Phase rad",f,ch["phase_rad"])]);self.add_plot("Transmissibility",[("Ratio",f,ch["transmissibility"])])
-            self.info.setText(f"{len(results)} runs concatenated; {len(f)} valid tracking windows")
+            self.refresh_series();self.info.setText(f"{len(results)} runs concatenated; {len(f)} valid tracking windows")
         except Exception as e:self.fail(e)
     def export_processed(self):
         p,_=QtWidgets.QFileDialog.getSaveFileName(self,"Processed data","processed.csv","CSV (*.csv);;ASCII (*.txt);;MATLAB (*.mat);;Binary (*.npz);;UFF 58 (*.58);;UFF 58B (*.58b)")

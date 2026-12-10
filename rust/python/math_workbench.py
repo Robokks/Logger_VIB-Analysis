@@ -27,6 +27,7 @@ def operate(a,fs,op,b=None,value=1.,width=5,degree=2,lo=100.,hi=1000.,order=4,fa
     elif op in ("Low-pass","High-pass","Band-pass","Band-stop"):
         f=butter if family=="Butterworth" else bessel;kind={"Low-pass":"lowpass","High-pass":"highpass","Band-pass":"bandpass","Band-stop":"bandstop"}[op]
         cutoff=[lo,hi] if op.startswith("Band") else lo
+        if not 0<lo<fs/2 or (op.startswith("Band") and not lo<hi<fs/2):raise ValueError("Math cutoff must be positive, ordered and below Nyquist")
         kw={} if family=="Butterworth" else {"norm":"mag"}
         y=sosfilt(f(order,cutoff,btype=kind,fs=fs,output="sos",**kw),a)
     elif op=="Copy":y=a.copy()

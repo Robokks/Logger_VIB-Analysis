@@ -5,7 +5,7 @@ from display_workbench import PlotReview
 from run_data import Run,export_series,import_uff,calibrate_row
 class RunReview(PlotReview):
     def __init__(self,owner):
-        super().__init__(owner);self.setWindowTitle("Recorded data / run comparison");self.runs=[];self.input_series=[]
+        super().__init__(owner,include_live=False);self.setWindowTitle("Recorded data / run comparison");self.runs=[];self.input_series=[]
         bar=QtWidgets.QHBoxLayout();self.layout().insertLayout(0,bar)
         self.channel=QtWidgets.QComboBox();self.channel.setEditable(True);self.channel.addItems([f"CH{i+1:03d}" for i in range(160)])
         self.start=QtWidgets.QDoubleSpinBox();self.start.setRange(0,86400);self.seconds=QtWidgets.QDoubleSpinBox();self.seconds.setRange(.001,30);self.seconds.setDecimals(3);self.seconds.setValue(1)

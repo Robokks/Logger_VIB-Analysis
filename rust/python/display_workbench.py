@@ -59,8 +59,8 @@ def interactive_companion(path,series):
     pathlib.Path(path).write_text(page,encoding="utf-8")
 class PlotReview(QtWidgets.QDialog):
     """Snapshot review does not interfere with acquisition or mutate raw files."""
-    def __init__(self,owner):
-        super().__init__(owner);self.owner=owner;self.setWindowTitle("Plot review and reporting");self.resize(1100,760);self.series={};self.plots={};self.points={};self.markers={};self.tile_windows=[]
+    def __init__(self,owner,include_live=True):
+        super().__init__(owner);self.owner=owner;self.setWindowTitle("Plot review and reporting");self.resize(1100,760);self.series={};self.plots={};self.points={};self.markers={};self.tile_windows=[];self.tracking={};self.waterfalls={};self.include_live=include_live
         l=QtWidgets.QVBoxLayout(self);bar=QtWidgets.QHBoxLayout();l.addLayout(bar)
         self.pick=QtWidgets.QComboBox();bar.addWidget(self.pick,1)
         self.lo=QtWidgets.QDoubleSpinBox();self.hi=QtWidgets.QDoubleSpinBox();self.amin=QtWidgets.QDoubleSpinBox();self.amax=QtWidgets.QDoubleSpinBox()
@@ -71,9 +71,12 @@ class PlotReview(QtWidgets.QDialog):
         self.tabs=QtWidgets.QTabWidget();l.addWidget(self.tabs,3);self.table=QtWidgets.QTableWidget(0,4);self.table.setHorizontalHeaderLabels(["Plot","Series","X","Y"]);self.table.horizontalHeader().setSectionResizeMode(QtWidgets.QHeaderView.ResizeMode.Stretch);l.addWidget(self.table,1)
         row=QtWidgets.QHBoxLayout();l.addLayout(row)
         for label,fn in [("Print selected",lambda:self.output(False,False)),("Print all",lambda:self.output(True,False)),("PDF selected",lambda:self.output(False,True)),("PDF all",lambda:self.output(True,True)),("Word selected + data",lambda:self.word(False)),("Word all + data",lambda:self.word(True)),("Batch channels",self.batch_live),("Tile plots",self.tile)]:
+            if label=="Batch channels" and not include_live:continue
             b=QtWidgets.QPushButton(label);b.clicked.connect(fn);row.addWidget(b)
         self.auto.clicked.connect(self.pick_auto);self.clear.clicked.connect(self.clear_points);self.pick.currentTextChanged.connect(self.select)
-        for p,z in list(owner.graphs.items.items()):
+        self.tabs.currentChanged.connect(self.tab_changed)
+        bar2=QtWidgets.QHBoxLayout();self.track=QtWidgets.QCheckBox("Tracking cursor");self.track.setChecked(True);self.track_readout=QtWidgets.QLabel("Move over plot");bar2.addWidget(self.track);bar2.addWidget(self.track_readout,1);l.insertLayout(1,bar2);self.track.toggled.connect(self.toggle_tracking)
+        for p,z in (list(owner.graphs.items.items()) if include_live else []):
             data=[(r["name"],r["x"].copy(),r["y"].copy()) for line,r in z["curves"].items() if line.isVisible() and line in p.plotItem.listDataItems() and line.xData is not None and len(line.xData)]
             if data:self.add_plot(z["key"],data)
     def add_plot(self,title,data):
@@ -81,7 +84,43 @@ class PlotReview(QtWidgets.QDialog):
         p=pg.PlotWidget(background="#192739" if self.owner.dark else "w");p.setTitle(title);p.showGrid(x=True,y=True);p.addLegend()
         for i,(name,x,y) in enumerate(data):p.plot(x,y,pen=pg.mkPen(pg.intColor(i,max(1,len(data))),width=1.3),name=name)
         p.scene().sigMouseClicked.connect(lambda ev,t=title:self.manual(t,ev))
-        self.plots[title]=p;self.series[title]=data;self.points[title]=[];self.markers[title]=[];self.tabs.addTab(p,title);self.pick.addItem(title)
+        self.register_plot(title,p,data);return title
+    def register_plot(self,title,p,data):
+        self.plots[title]=p;self.series[title]=data;self.points[title]=[];self.markers[title]=[]
+        vx=pg.InfiniteLine(angle=90,pen=pg.mkPen("#1769d2"));hy=pg.InfiniteLine(angle=0,pen=pg.mkPen("#1769d2"))
+        for line in (vx,hy):p.addItem(line,ignoreBounds=True);line.hide()
+        self.tracking[title]=(vx,hy);p.scene().sigMouseMoved.connect(lambda pos,t=title:self.track_scene(t,pos))
+        self.tabs.addTab(p,title);self.pick.addItem(title);self.pick.setCurrentText(title);self.tabs.setCurrentWidget(p)
+    def tab_changed(self,i):
+        if i>=0:self.pick.setCurrentText(self.tabs.tabText(i));self.track_readout.setText("Move over plot")
+    def toggle_tracking(self,on):
+        if not on:
+            for pair in self.tracking.values():
+                for line in pair:line.hide()
+            self.track_readout.setText("Tracking disabled")
+    def track_scene(self,title,pos):
+        p=self.plots[title]
+        if self.track.isChecked() and p is self.tabs.currentWidget() and p.plotItem.vb.sceneBoundingRect().contains(pos):
+            v=p.plotItem.vb.mapSceneToView(pos);self.track_at(title,v.x(),v.y())
+    def track_at(self,title,x,y):
+        if not self.track.isChecked():return None
+        if title in self.waterfalls:
+            t,h,z=self.waterfalls[title];i=int(np.argmin(abs(h-x)));j=int(np.argmin(abs(t-y)));a,b,v=float(h[i]),float(t[j]),float(z[j,i]);result=(a,b,v);label=f"{a:.7g} Hz | {b:.7g} s | {v:.5g} dB"
+        else:
+            candidates=[]
+            for name,xx,yy in self.series[title]:
+                xx=np.asarray(xx);yy=np.asarray(yy);valid=np.flatnonzero(np.isfinite(xx)&np.isfinite(yy))
+                if len(valid):
+                    k=valid[np.argmin(abs(xx[valid]-x))];candidates.append((abs(float(yy[k])-y),name,float(xx[k]),float(yy[k])))
+            if not candidates:return None
+            _,name,a,b=min(candidates);result=(name,a,b);label=f"{name} | X {a:.8g} | Y {b:.8g}"
+        vx,hy=self.tracking[title];vx.setValue(a);hy.setValue(b);vx.show();hy.show();self.track_readout.setText(label);return result
+    def add_waterfall(self,title,t,h,z):
+        if title in self.plots:title+=f" ({len(self.plots)+1})"
+        p=pg.PlotWidget(background="#192739" if self.owner.dark else "w");p.setTitle(title);p.setLabel("bottom","Frequency",units="Hz");p.setLabel("left","Time",units="s")
+        im=pg.ImageItem(z,axisOrder="row-major");df=h[1]-h[0];dt=t[1]-t[0] if len(t)>1 else 1.
+        im.setRect(QtCore.QRectF(h[0]-df/2,t[0]-dt/2,df*len(h),dt*len(t)));im.setLookupTable(pg.colormap.get("viridis").getLookupTable());p.addItem(im);p.autoRange()
+        self.waterfalls[title]=(t,h,z);self.register_plot(title,p,[]);return title
     def select(self,title):
         if title in self.plots:self.tabs.setCurrentWidget(self.plots[title])
     def add_point(self,title,name,x,y):
