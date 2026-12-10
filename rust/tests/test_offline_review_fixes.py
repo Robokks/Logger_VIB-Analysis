@@ -24,6 +24,12 @@ class OfflineFixes(unittest.TestCase):
         self.v=OfflineReview(self.w);self.v.runs=[Run(e.path)];self.v.channel.setCurrentText("CH002");self.v.seconds.setValue(.3);self.v.show();self.app.processEvents()
     def tearDown(self):
         self.v.runs.clear();self.v.close();self.w.close();self.app.processEvents();self.tmp.cleanup()
+    def test_sine_srs_validation_messages(self):
+        from analysis_modes import validate_sine,validate_srs
+        for args,msg in [((0,1000,10,0,102400),"lower frequency"),((100,50,10,0,102400),"upper frequency"),((100,30000,10,0,102400),"sample rate/4"),((100,1000,100,0,102400),"fixed bandwidth"),((100,1000,100,1,102400),"proportional bandwidth")]:
+            with self.assertRaisesRegex(ValueError,msg):validate_sine(*args)
+        for args,msg in [((0,100,1000,6,102400),"damping"),((.05,0,1000,6,102400),"lower frequency"),((.05,1000,500,6,102400),"upper frequency"),((.05,100,5000,6,10000),"sample rate/5"),((.05,100,1000,2,102400),"octave division"),((.05,100,1000,6,102400,100,200),"lower cutoff")]:
+            with self.assertRaisesRegex(ValueError,msg):validate_srs(*args)
     def test_math_cutoff_isolation(self):
         v=self.v;v.math_low.setValue(500);v.math_high.setValue(1500);v.lp.setValue(0);v.hp.setValue(0)
         for op,kind,cut in [("Band-pass","bandpass",[500,1500]),("Band-stop","bandstop",[500,1500]),("High-pass","highpass",500),("Low-pass","lowpass",1500)]:
