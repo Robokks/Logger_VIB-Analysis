@@ -96,7 +96,9 @@ class Receiver(QtCore.QThread):
                         count+=1;r=engine.wait(count,3.)
                         if r["info"].stream.next_sample!=f.first+b or r["info"].stream.invalid_blocks:raise RuntimeError("DSP sample continuity failure")
                         if mode=="Random / FRF":r["cross"]=engine.cross_snapshot()
-                        if sine:r["sine"]=sine.process(f)
+                        if sine:
+                            r["sine"]=sine.process(f)
+                            if self.capture:self.capture.store_sine(r["sine"])
                         if shock:r["shock"]=shock.process(f)
                         r["events"]=tuple(self.events)
                         self.latest.put((f,r,self.trigger,count,time.monotonic()-start))
@@ -390,15 +392,23 @@ class Dashboard(QtWidgets.QMainWindow):
         if not 0<=rc<f.data.shape[0]:return
         if r["psd"] is not None:
             self.graphs.data(self.psd,self.psd_line,hz,r["psd"][rc],f"CH{rc+1:03d}",self.names[rc],spectrum=True,power=True);self.psd.setLabel("left","dB re 1 unit²/Hz" if self.db.isChecked() else self.units[rc]+"²/Hz");self.graphs.base_labels(self.psd);self.empty_items[self.psd].hide();self.set_spectrum_range(self.psd,hz)
-        if r.get("cross") is not None:
-            q=r["cross"]["bins"][rc];self.graphs.data(self.frf,self.frf_line,hz,np.hypot(q["h1_re"],q["h1_im"]),f"CH{rc+1:03d}",self.names[rc]);self.graphs.data(self.coherence,self.coherence_line,hz,q["coherence"],f"CH{rc+1:03d}",self.names[rc])
-            self.empty_items[self.frf].hide();self.empty_items[self.coherence].hide()
+        from offline_random import live_product
+        name=self.random_product.currentText()
+        try:result=live_product(f,r,rc,name,int(self.live_octave.currentText()),self.dll) if name!="Octave RMS" or self.nav.currentIndex()==1 else None
+        except (ValueError,RuntimeError):result=None
+        if result is not None:
+            xx,yy,xlabel,ylabel=result;self.frf.setTitle(name);self.frf.setLabel("bottom",xlabel);self.frf.setLabel("left",ylabel);self.graphs.base_labels(self.frf);self.graphs.items[self.frf]["base_title"]=name
+            self.graphs.data(self.frf,self.frf_line,xx,yy,f"CH{rc+1:03d}",self.names[rc]);self.empty_items[self.frf].hide()
         else:
-            self.frf_line.setData([],[]);self.coherence_line.setData([],[]);self.graphs.forget(self.frf,self.frf_line);self.graphs.forget(self.coherence,self.coherence_line);self.empty_items[self.frf].show();self.empty_items[self.coherence].show()
+            self.frf_line.setData([],[]);self.graphs.forget(self.frf,self.frf_line);self.empty_items[self.frf].show()
+        if r.get("cross") is not None:
+            q=r["cross"]["bins"][rc];self.graphs.data(self.coherence,self.coherence_line,hz,q["coherence"],f"CH{rc+1:03d}",self.names[rc]);self.empty_items[self.coherence].hide()
+        else:
+            self.coherence_line.setData([],[]);self.graphs.forget(self.coherence,self.coherence_line);self.empty_items[self.coherence].show()
         self.graphs.refresh_all();self.update_psd_cursor()
     def make_random(self):
         l=self.page();self.random_note=QtWidgets.QLabel("PSD is available during every run. Select Random / FRF in Acquisition setup for reference-based FRF and coherence.");self.random_note.setWordWrap(True);l.addWidget(self.random_note)
-        self.random_channel=QtWidgets.QComboBox();self.random_channel.addItem("CH001");l.addWidget(self.random_channel)
+        self.random_channel=QtWidgets.QComboBox();self.random_channel.addItem("CH001");controls=QtWidgets.QHBoxLayout();controls.addWidget(self.random_channel);self.random_product=QtWidgets.QComboBox();self.random_product.addItems(["FRF H1 magnitude","FRF H2 magnitude","CSD magnitude","CSD real","CSD imaginary","FRF phase","Spectrum real","Spectrum imaginary","Auto correlation","Cross correlation","Octave RMS","Integration (block)","Differentiation (block)","Nyquist"]);controls.addWidget(self.random_product,1);self.live_octave=QtWidgets.QComboBox();self.live_octave.addItems(["1","3","6","12","24"]);self.live_octave.setCurrentText("3");controls.addWidget(self.live_octave);l.addLayout(controls);self.random_product.currentTextChanged.connect(self.render_random);self.live_octave.currentTextChanged.connect(self.render_random)
         self.psd,self.psd_line=self.plot("Power spectral density","Amplitude²/Hz","Frequency (Hz)",self.COLORS[0]);self.frf,self.frf_line=self.plot("H1 transfer magnitude","Magnitude","Frequency (Hz)",self.COLORS[2]);self.coherence,self.coherence_line=self.plot("Coherence","0 – 1","Frequency (Hz)",self.COLORS[3])
         l.addWidget(self.psd,1);row=QtWidgets.QHBoxLayout();row.addWidget(self.frf,1);row.addWidget(self.coherence,1);l.addLayout(row,1);self.coherence.setYRange(0,1.05,padding=0)
         self.empty_plot(self.psd,'Connect to receive PSD');self.empty_plot(self.frf,'Select Random / FRF in setup');self.empty_plot(self.coherence,'Reference signal required');self.random_channel.currentIndexChanged.connect(self.psd_focus)

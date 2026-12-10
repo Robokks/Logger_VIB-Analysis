@@ -67,7 +67,7 @@ class EventCapture:
         self.folder=pathlib.Path(folder).expanduser().resolve();self.folder.mkdir(parents=True,exist_ok=True)
         self.bytes_required=self.target*len(self.ids)*4
         if shutil.disk_usage(self.folder).free<self.bytes_required+64*1024**2:raise OSError(f"Insufficient disk: need {self.bytes_required/1e9:.3f} GB plus reserve")
-        self.trigger=Trigger(mode,threshold);self.state="ARMED";self.first=None;self.run=None;self.path=None;self.file=None;self.reason="";self.last_checkpoint=0.
+        self.trigger=Trigger(mode,threshold);self.state="ARMED";self.first=None;self.run=None;self.path=None;self.file=None;self.reason="";self.last_checkpoint=0.;self.last_sine=None
     def metadata(self):
         return {"format":"VIB-raw-1","source":"TCP simulator","state":self.state,"reason":self.reason,"run":self.run,"first_sample":self.first,"next_sample":None if self.first is None else self.first+self.count,"sample_rate_hz":self.fs,"samples_per_channel":self.count,"target_samples_per_channel":self.target,"channel_ids":[self.rows[i][0] for i in self.ids],"layout":"sample-major","dtype":"<f4","input_unit":"V","trigger":{"mode":self.trigger.mode,"channel":self.rows[self.channel][0],"threshold_engineering":self.trigger.threshold},"setup":"channels.csv","data":"voltage.f32"}
     def checkpoint(self):
@@ -103,6 +103,16 @@ class EventCapture:
         elif time.monotonic()-self.last_checkpoint>=5.:
             self.file.flush();os.fsync(self.file.fileno());self.checkpoint()
         return event
+    def store_sine(self,result):
+        if result is None or self.path is None or self.state not in ("CAPTURING","COMPLETE"):return
+        info,rows=result
+        if info.center_sample<self.first or info.center_sample>=self.first+self.count or info.next_sample==self.last_sine:return
+        p=self.path/"sine_response.csv";new=not p.exists()
+        with p.open("a",encoding="utf-8",newline="") as file:
+            w=csv.writer(file);fields=rows.dtype.names
+            if new:w.writerow(["run","center_sample","frequency_hz","sweep_hz_per_s","bandwidth_hz","channel",*fields])
+            for i in self.ids:w.writerow([self.run,info.center_sample,info.frequency_hz,info.sweep_hz_per_s,info.bandwidth_hz,self.rows[i][0],*[rows[i][k] for k in fields]])
+        self.last_sine=info.next_sample
     def finish(self,state,reason=""):
         if self.state in ("COMPLETE","INCOMPLETE","CANCELLED","FAULT"):return
         self.state=state;self.reason=reason

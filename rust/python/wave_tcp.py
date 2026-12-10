@@ -51,8 +51,10 @@ class Continuity:
         self.last=(f.run,f.seq,f.first+f.data.shape[1],(f.fs,f.data.shape))
 class Server:
     """Single-client simulation. Restart run on each connection; no hardware."""
-    def __init__(self,host="127.0.0.1",port=5501,channels=128,dll=None,limit=None,threshold=.5,trigger_channel=0,falling=False):
+    def __init__(self,host="127.0.0.1",port=5501,channels=128,dll=None,limit=None,threshold=.5,trigger_channel=0,falling=False,fs=FS):
         if not 1<=channels<=160 or not 0<=trigger_channel<channels or not np.isfinite(threshold):raise ValueError("Invalid simulator settings")
+        if fs not in (25600,51200,102400,204800):raise ValueError("Unsupported simulator sample rate")
+        self.fs=float(fs);self.block=round(fs*.05)
         self.host=host;self.port=port;self.channels=channels;self.dll=dll;self.limit=limit
         self.threshold=threshold;self.trigger_channel=trigger_channel;self.falling=falling
         self.stop_event=threading.Event();self.ready=threading.Event();self.arm=threading.Event();self.manual=threading.Event();self.impulse=threading.Event()
@@ -79,19 +81,19 @@ class Server:
             if self.error is None:self.status="Stopped"
             self.ready.set()
     def _stream(self,lib,client):
-        with Simulator(lib,self.channels,FS,BLOCK) as sim:
+        with Simulator(lib,self.channels,self.fs,self.block) as sim:
             for c in range(self.channels):sim.configure(c,frequency=1000+50*(c%20),peak=1+c*.01,phase=.015*c)
             sim.reset(self.run_id,0);sim.arm(self.trigger_channel,self.threshold,self.falling)
             t0=time.monotonic();i=0
             while not self.stop_event.is_set() and (self.limit is None or i<self.limit):
-                delay=t0+i*BLOCK/FS-time.monotonic()
+                delay=t0+i*self.block/self.fs-time.monotonic()
                 if delay>0 and self.stop_event.wait(delay):break
                 if self.arm.is_set():self.arm.clear();sim.arm(self.trigger_channel,self.threshold,self.falling)
                 manual=self.manual.is_set()
                 if manual:self.manual.clear()
-                x,m=sim.generate(BLOCK)
-                if self.impulse.is_set():self.impulse.clear();x[self.trigger_channel,BLOCK//2:BLOCK//2+8]+=20.
+                x,m=sim.generate(self.block)
+                if self.impulse.is_set():self.impulse.clear();x[self.trigger_channel,self.block//2:self.block//2+8]+=20.
                 trigger=int(m.trigger_sample);flags=int(m.flags)
                 if manual:trigger=int(m.first_sample);flags|=1
-                h,p=encode(Frame(self.run_id,i,int(m.first_sample),trigger,FS,flags,x))
+                h,p=encode(Frame(self.run_id,i,int(m.first_sample),trigger,self.fs,flags,x))
                 client.sendall(h);client.sendall(p);i+=1;self.sent=i

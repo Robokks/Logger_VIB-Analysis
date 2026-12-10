@@ -36,3 +36,18 @@ def products(r,ch=1,division=3,dll=None):
         z=r["cross"]["bins"][ch];h=z["h1_re"]+1j*z["h1_im"];csd=z["csd_re"]+1j*z["csd_im"];lags=np.arange(r["cross"]["auto_correlation"].shape[1])/fs
         p.extend([("CSD",hz,csd,""),("Coherence",hz,z["coherence"],""),("FRF H1",hz,h,""),("Phase",hz,z["phase_rad"],"rad"),("Real spectrum",hz,z["spectrum_re"],""),("Imaginary spectrum",hz,z["spectrum_im"],""),("Auto correlation (circular)",lags,r["cross"]["auto_correlation"][ch],""),("Cross correlation (circular)",lags,r["cross"]["cross_correlation"][ch],"")])
     return p
+
+def live_product(f,r,ch,name,division,dll=None):
+    hz=r["frequency"];x=f.data[ch];t=np.arange(len(x))/f.fs
+    if name=="Integration (block)":return t,cumulative_trapezoid(x,dx=1/f.fs,initial=0),"Time (s)","Integral"
+    if name=="Differentiation (block)":return t,np.r_[0,np.diff(x)*f.fs],"Time (s)","Derivative"
+    if name=="Octave RMS":
+        if r["psd"] is None:return None
+        a,b=octave(load_dll(dll),r["psd"][ch],f.fs,division,max(1,hz[1]),hz[-1]);return a,b,"Frequency (Hz)","RMS"
+    if r.get("cross") is None:return None
+    c=r["cross"];z=c["bins"][ch];h=z["h1_re"]+1j*z["h1_im"]
+    if name=="Nyquist":return h.real,h.imag,"Real H1","Imaginary H1"
+    if name in ("Auto correlation","Cross correlation"):
+        y=c["auto_correlation" if name.startswith("Auto") else "cross_correlation"][ch];return np.arange(len(y))/f.fs,y,"Circular lag (s)","Correlation"
+    y={"FRF H1 magnitude":np.abs(h),"FRF H2 magnitude":np.hypot(z["h2_re"],z["h2_im"]),"CSD magnitude":np.hypot(z["csd_re"],z["csd_im"]),"CSD real":z["csd_re"],"CSD imaginary":z["csd_im"],"FRF phase":z["phase_rad"],"Spectrum real":z["spectrum_re"],"Spectrum imaginary":z["spectrum_im"]}[name]
+    return hz,y,"Frequency (Hz)",name
