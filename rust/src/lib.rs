@@ -399,3 +399,5 @@ pub mod octave;
 pub mod filters;
 
 pub mod math;
+
+pub mod display;
