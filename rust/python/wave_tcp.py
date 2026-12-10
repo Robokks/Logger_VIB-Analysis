@@ -52,11 +52,11 @@ class Continuity:
         self.last=(f.run,f.seq,f.first+f.data.shape[1],(f.fs,f.data.shape))
 class Server:
     """Single-client simulation. Restart run on each connection; no hardware."""
-    def __init__(self,host="127.0.0.1",port=5501,channels=128,dll=None,limit=None,threshold=.5,trigger_channel=0,falling=False,fs=FS,signal_mode="Fixed tones",reliable=False,disconnect_at=None):
+    def __init__(self,host="127.0.0.1",port=5501,channels=128,dll=None,limit=None,threshold=.5,trigger_channel=0,falling=False,fs=FS,signal_mode="Fixed tones",reliable=False,disconnect_at=None,disconnect_partial=False):
         if not 1<=channels<=160 or not 0<=trigger_channel<channels or not np.isfinite(threshold):raise ValueError("Invalid simulator settings")
         if fs not in (25600,51200,102400,204800):raise ValueError("Unsupported simulator sample rate")
         if signal_mode not in MODES:raise ValueError("Invalid signal mode")
-        self.signal_mode=signal_mode;self.reliable=reliable;self.disconnect_at=disconnect_at;self.replays=0;self._forced=False
+        self.signal_mode=signal_mode;self.reliable=reliable;self.disconnect_at=disconnect_at;self.disconnect_partial=disconnect_partial;self.replays=0;self._forced=False
         self.fs=float(fs);self.block=round(fs*.05)
         self.host=host;self.port=port;self.channels=channels;self.dll=dll;self.limit=limit
         self.threshold=threshold;self.trigger_channel=trigger_channel;self.falling=falling
@@ -82,7 +82,7 @@ class Server:
                                 self.sent=0;self.run_id+=1;replay=ReplaySender(self._frames(lib),self.run_id)
                             else:self.replays+=1
                             def force(f):
-                                if not self._forced and self.disconnect_at is not None and f.seq==self.disconnect_at:self._forced=True;return True
+                                if not self._forced and self.disconnect_at is not None and f.seq==self.disconnect_at:self._forced=True;return "partial" if self.disconnect_partial else "ack"
                                 return False
                             try:replay.session(client,self.stop_event,force)
                             except (OSError,EOFError):pass

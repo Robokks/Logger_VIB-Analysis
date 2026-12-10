@@ -100,7 +100,13 @@ class Pipeline:
                 try:o.capture.cancel(self.failure or "Source stopped or disconnected")
                 except OSError as exc:self.failure=str(exc)
                 o.capture_status=o.capture.status()
+            if o.capture_status[0]=="ARMING":o.capture_status=("FAULT",0,0,"Source stopped before arming")
             self.writer_done.set()
+            if self.failure:
+                with o.guard:
+                    if o.sock:
+                        try:o.sock.shutdown(socket.SHUT_RDWR)
+                        except OSError:pass
     def join(self):
         self.network.join(15);self.writer.join(15)
         if self.network.is_alive() or self.writer.is_alive():raise RuntimeError("Acquisition threads did not terminate")

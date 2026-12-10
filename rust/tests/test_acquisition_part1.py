@@ -63,7 +63,7 @@ class Part1(unittest.TestCase):
             self.assertTrue(s.ready.wait(10));w.nav.setCurrentIndex(5);w.config.setCurrentCell(0,4);w.config.paste("2\t0\t1\t0.5");w.config.item(1,6).setCheckState(QtCore.Qt.CheckState.Unchecked)
             with tempfile.TemporaryDirectory() as tmp:
                 pdf=pathlib.Path(tmp)/"setup.pdf";self.assertTrue(print_setup(w.channel_rows(),pdf=pdf));self.assertGreater(pdf.stat().st_size,1000)
-                w.event_folder.setText(tmp);w.event_seconds.setValue(.2);w.port.setValue(s.port);w.connect_btn.click()
+                w.event_folder.setText(tmp);w.event_storage.setCurrentText("Raw voltage");w.event_seconds.setValue(.2);w.port.setValue(s.port);w.connect_btn.click()
                 self.assertTrue(wait(lambda:w.displayed is not None and w.displayed[1]["amplitude"] is not None),w.note.text())
                 self.assertAlmostEqual(w.displayed[1]["stats"]["rms"][0],4/np.sqrt(2),delta=.03)
                 w.menus.actions["verify"].trigger();self.assertEqual(w.selected(),[0,1,2,3]);self.assertEqual(w.grid_domain.currentText(),"Time waveform")

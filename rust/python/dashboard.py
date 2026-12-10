@@ -60,7 +60,7 @@ class Receiver(QtCore.QThread):
                             hop=max((self.n+9)//10,round(self.n*(100-self.overlap)/100))
                             engine=stack.enter_context(MultiEngine(lib,c,f.fs,self.n,hop=hop,max_block=b,window=self.window,averages=self.averages,mode=self.mode,reference=ref if mode=="Random / FRF" and self.mode!=2 else None))
                             sine=stack.enter_context(Sine(lib,c,f.fs,b,ref,*self.settings["sine"])) if mode=="Swept sine" else None
-                            shock=stack.enter_context(Shock(lib,f.fs,b,ref,*self.settings["shock"])) if mode=="Transient / SRS" else None
+                            shock=stack.enter_context(Shock(lib,f.fs,b,ref,*self.settings["shock"],channels=c if self.settings.get("shock_all") else 1)) if mode=="Transient / SRS" else None
                         expected=f.first+b
                         if not engine.submit(f.first,f.data):raise RuntimeError("DSP queue full")
                         count+=1;r=engine.wait(count,3.)
@@ -69,7 +69,8 @@ class Receiver(QtCore.QThread):
                         if sine:
                             r["sine"]=sine.process(f)
                             if self.capture:self.capture.store_sine(r["sine"])
-                        if shock:r["shock"]=shock.process(f)
+                        if shock:
+                            r["shock"]=shock.process(f);r["shock_all"]=shock.all_result
                         r["events"]=tuple(self.events);r["analysis_skipped"]=self.pipeline.skipped
                         self.latest.put((f,r,self.trigger,self.pipeline.committed,time.monotonic()-start));self.pipeline.analysis_failure=""
                     except Exception as exc:
@@ -448,7 +449,7 @@ class Dashboard(QtWidgets.QMainWindow):
             legend.clear();legend.addItem(self.srs_line,key.replace("_"," ").title())
             if pair:legend.addItem(self.srs_residual,"Residual maximax")
             for line,label in zip(self.srs_band_curves,("Reference","Lower tolerance","Upper tolerance")):legend.addItem(line,label)
-        self.shock_values.setText(f"{'FINAL' if i.state==2 else 'PRELIMINARY'} | Trigger {i.trigger_sample:,} | Samples {i.accepted_samples:,}")
+        self.shock_values.setText(f"{'FINAL' if i.state==2 else 'PRELIMINARY'} | Trigger {i.trigger_sample:,} | Samples {i.accepted_samples:,}" + (" | all-channel SRS" if self.shock_all.isChecked() else " | selected-channel SRS"))
     def spin(self,lo,hi,value,decimals=0):
         s=QtWidgets.QDoubleSpinBox() if decimals else QtWidgets.QSpinBox();s.setRange(lo,hi)
         if decimals:s.setDecimals(decimals)
@@ -465,10 +466,10 @@ class Dashboard(QtWidgets.QMainWindow):
         row=QtWidgets.QHBoxLayout();l.addLayout(row);self.sine_group=QtWidgets.QGroupBox("Sine tracking");sf=QtWidgets.QFormLayout(self.sine_group);self.sine_lo=self.spin(1,20000,500,1);self.sine_hi=self.spin(2,25000,2000,1);self.sine_band=self.spin(.1,10000,40,1);self.sine_band_mode=QtWidgets.QComboBox();self.sine_band_mode.addItems(["Fixed Hz","Percent of frequency"])
         for k,v in [("Min frequency (Hz)",self.sine_lo),("Max frequency (Hz)",self.sine_hi),("Bandwidth",self.sine_band),("Bandwidth mode",self.sine_band_mode)]:sf.addRow(k,v)
         row.addWidget(self.sine_group,1)
-        self.shock_group=QtWidgets.QGroupBox("Transient capture / SRS");sh=QtWidgets.QFormLayout(self.shock_group);self.damping=self.spin(1,99,5,1);self.shock_lo=self.spin(1,19999,100,1);self.shock_hi=self.spin(2,20000,10000,1);self.div=QtWidgets.QComboBox();self.div.addItems(["1","3","6","12","24"]);self.div.setCurrentText("6");self.duration=self.spin(.05,60,.2,2);self.shock_lp=self.spin(0,100000,0,1);self.shock_hp=self.spin(0,100000,0,1);self.shock_dc=QtWidgets.QCheckBox();self.shock_trend=QtWidgets.QCheckBox()
-        for k,v in [("Damping (%)",self.damping),("Min frequency (Hz)",self.shock_lo),("Max frequency (Hz)",self.shock_hi),("Bands per octave",self.div),("Post-trigger seconds",self.duration),("Low-pass Hz (0 off)",self.shock_lp),("Band-pass lower Hz (0 off)",self.shock_hp),("Remove DC",self.shock_dc),("Remove linear trend",self.shock_trend)]:sh.addRow(k,v)
+        self.shock_group=QtWidgets.QGroupBox("Transient capture / SRS");sh=QtWidgets.QFormLayout(self.shock_group);self.damping=self.spin(1,99,5,1);self.shock_lo=self.spin(1,19999,100,1);self.shock_hi=self.spin(2,20000,10000,1);self.div=QtWidgets.QComboBox();self.div.addItems(["1","3","6","12","24"]);self.div.setCurrentText("6");self.duration=self.spin(.05,60,.2,2);self.shock_lp=self.spin(0,100000,0,1);self.shock_hp=self.spin(0,100000,0,1);self.shock_dc=QtWidgets.QCheckBox();self.shock_trend=QtWidgets.QCheckBox();self.shock_all=QtWidgets.QCheckBox("Calculate SRS for every source channel")
+        for k,v in [("Damping (%)",self.damping),("Min frequency (Hz)",self.shock_lo),("Max frequency (Hz)",self.shock_hi),("Bands per octave",self.div),("Post-trigger seconds",self.duration),("Low-pass Hz (0 off)",self.shock_lp),("Band-pass lower Hz (0 off)",self.shock_hp),("Remove DC",self.shock_dc),("Remove linear trend",self.shock_trend),("SRS all channels",self.shock_all)]:sh.addRow(k,v)
         row.addWidget(self.shock_group,1);self.make_event_setup(l);l.addStretch()
-        self.setup_controls=[self.host,self.port,self.reliable,self.analysis,self.fft,self.overlap,self.window,self.avg,self.mode,self.reference,self.sine_lo,self.sine_hi,self.sine_band,self.sine_band_mode,self.damping,self.shock_lo,self.shock_hi,self.div,self.duration,self.shock_lp,self.shock_hp,self.shock_dc,self.shock_trend]
+        self.setup_controls=[self.host,self.port,self.reliable,self.analysis,self.fft,self.overlap,self.window,self.avg,self.mode,self.reference,self.sine_lo,self.sine_hi,self.sine_band,self.sine_band_mode,self.damping,self.shock_lo,self.shock_hi,self.div,self.duration,self.shock_lp,self.shock_hp,self.shock_dc,self.shock_trend,self.shock_all]
         self.mode_changed(self.analysis.currentText())
     def make_event_setup(self,l):
         g=QtWidgets.QGroupBox("Pre-test verification and recording");f=QtWidgets.QFormLayout(g)
@@ -558,7 +559,7 @@ class Dashboard(QtWidgets.QMainWindow):
     def connect_source(self):
         if self.worker and self.worker.isRunning():return
         try:
-            rows=self.channel_rows();settings={"reliable":self.reliable.isChecked(),"analysis":self.analysis.currentText(),"reference":self.reference.value()-1,"sine":(self.sine_lo.value(),self.sine_hi.value(),self.sine_band.value(),self.sine_band_mode.currentIndex()),"shock":(self.damping.value()/100,self.shock_lo.value(),self.shock_hi.value(),int(self.div.currentText()),self.duration.value(),self.shock_lp.value(),self.shock_hp.value(),self.shock_dc.isChecked(),self.shock_trend.isChecked())}
+            rows=self.channel_rows();settings={"reliable":self.reliable.isChecked(),"shock_all":self.shock_all.isChecked(),"analysis":self.analysis.currentText(),"reference":self.reference.value()-1,"sine":(self.sine_lo.value(),self.sine_hi.value(),self.sine_band.value(),self.sine_band_mode.currentIndex()),"shock":(self.damping.value()/100,self.shock_lo.value(),self.shock_hi.value(),int(self.div.currentText()),self.duration.value(),self.shock_lp.value(),self.shock_hp.value(),self.shock_dc.isChecked(),self.shock_trend.isChecked())}
             fft=int(self.fft.currentText())
             if not 200<=fft<=32768 or fft%2:raise ValueError("FFT length must be even, 200–32768")
             if settings["analysis"]=="Swept sine" and self.sine_lo.value()>=self.sine_hi.value():raise ValueError("Sine frequency range is invalid")

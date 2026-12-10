@@ -15,7 +15,20 @@ class Run:
         if self.tdms:
             from nptdms import TdmsFile
             p=self.path/"waveform.tdms";self.state=self.meta["state"];self.checkpoint_count=int(self.meta["samples_per_channel"]);self.trailing=max(0,p.stat().st_size-int(self.meta["committed_bytes"]));self.uncheckpointed=0
-            with TdmsFile.open(p) as f:
+            committed=int(self.meta["committed_bytes"]);self.recovery=None;self.tdms_path=p
+            if committed<=0 or committed>p.stat().st_size:raise ValueError("TDMS durable checkpoint outside file")
+            if self.trailing:
+                if self.state=="COMPLETE":raise ValueError("Unexpected trailing TDMS bytes")
+                # Never modify the original: discard uncommitted tail in a bounded-copy recovery file.
+                import tempfile
+                self.recovery=tempfile.TemporaryDirectory(prefix="vib-tdms-recovery-");self.tdms_path=pathlib.Path(self.recovery.name)/"committed.tdms"
+                with p.open("rb") as src,self.tdms_path.open("wb") as dst:
+                    remaining=committed
+                    while remaining:
+                        chunk=src.read(min(1024*1024,remaining))
+                        if not chunk:raise OSError("TDMS truncated before committed checkpoint")
+                        dst.write(chunk);remaining-=len(chunk)
+            with TdmsFile.open(self.tdms_path) as f:
                 lengths=[len(f["Waveforms"][ch]) for ch in self.ids]
             self.count=min([self.checkpoint_count,*lengths]);self.data=None
             if self.count<1:raise ValueError("No committed TDMS samples")
@@ -32,7 +45,7 @@ class Run:
         if self.tdms:
             if not engineering:raise ValueError("TDMS contains engineering units only")
             from nptdms import TdmsFile
-            with TdmsFile.open(self.path/"waveform.tdms") as f:y=np.asarray(f["Waveforms"][channel][start:min(self.count,start+count)],dtype=np.float64)
+            with TdmsFile.open(self.tdms_path) as f:y=np.asarray(f["Waveforms"][channel][start:min(self.count,start+count)],dtype=np.float64)
             return np.arange(start,start+len(y))/self.fs,y
         y=np.array(self.data[start:min(self.count,start+count),self.ids.index(channel)],dtype=np.float64)
         r=self.rows[channel]

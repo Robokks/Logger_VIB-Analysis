@@ -30,8 +30,11 @@ class ReplaySender:
                 except StopIteration:self.finished=True;return
             f=self.pending
             if (f.run,f.seq,f.first)!=(self.run,self.seq,self.index):raise ValueError("Sender discontinuity")
-            h,p=encode(f);client.sendall(h);client.sendall(p)
-            if disconnect is not None and disconnect(f):
+            h,p=encode(f);action=disconnect(f) if disconnect is not None else None;client.sendall(h)
+            if action=="partial":
+                client.sendall(p[:max(1,len(p)//2)]);client.shutdown(socket.SHUT_RDWR);return
+            client.sendall(p)
+            if action:
                 client.shutdown(socket.SHUT_RDWR);return
             got=unpack(client,ACK,b"VAK1")
             if got!=(f.run,f.seq+1,f.first+f.data.shape[1]):raise ValueError("Invalid committed ACK")

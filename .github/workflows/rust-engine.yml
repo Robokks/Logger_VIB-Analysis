@@ -51,6 +51,11 @@ jobs:
         run: python tests/test_integrated_workbench.py
         env:
           QT_QPA_PLATFORM: windows
+      - name: TDMS replay and 128-channel real-time modes
+        if: ${{ !cancelled() && steps.syntax.outcome == 'success' }}
+        run: python tests/test_tdms_reliable_modes.py
+        env:
+          QT_QPA_PLATFORM: windows
       - name: Recorded time and FFT batch report regression
         if: ${{ !cancelled() && steps.syntax.outcome == 'success' }}
         run: python tests/test_recorded_batch.py
