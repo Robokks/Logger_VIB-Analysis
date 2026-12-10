@@ -15,6 +15,9 @@ class RunReview(PlotReview):
         self.all_channels=QtWidgets.QCheckBox("All captured channels");bar.addWidget(self.all_channels)
         batch=QtWidgets.QPushButton("Recorded batch time + FFT…");batch.clicked.connect(self.recorded_batch);bar.addWidget(batch)
         self.info=QtWidgets.QLabel("Choose a capture folder; incomplete captures are read-only and flagged.");self.info.setWordWrap(True);self.layout().insertWidget(1,self.info)
+    def closeEvent(self,event):
+        self.runs.clear()
+        super().closeEvent(event)
     def fail(self,e):self.info.setText(str(e))
     def add_run(self):
         p=QtWidgets.QFileDialog.getExistingDirectory(self,"Capture folder")
@@ -36,11 +39,10 @@ class RunReview(PlotReview):
         data=[]
         for r in self.runs:
             channels=r.ids if self.all_channels.isChecked() else [self.channel.currentText()]
-            n=min(2_000_000,max(1,round(self.seconds.value()*r.fs)))
-            if n*len(channels)>8_000_000:raise ValueError("Shorten selection to <=8 million sample values per run")
+            start,n=r.selection(self.start.value(),self.seconds.value(),len(channels))
             for ch in channels:
                 if ch in r.ids:
-                    x,y=r.extract(ch,round(self.start.value()*r.fs),n)
+                    x,y=r.extract_range(ch,start,n)
                     data.append((r.path.name+" "+ch,x,y,r.rows[ch][3]))
         return data+self.input_series
     def compare(self):
