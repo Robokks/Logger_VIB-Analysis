@@ -35,6 +35,10 @@ jobs:
         run: python tests/test_dashboard_review.py
         env:
           QT_QPA_PLATFORM: offscreen
+      - name: Desktop menus and Graph Properties regression
+        run: python tests/test_graph_menus.py
+        env:
+          QT_QPA_PLATFORM: offscreen
       - uses: actions/upload-artifact@v4
         if: always()
         with:

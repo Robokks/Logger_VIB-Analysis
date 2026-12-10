@@ -7,6 +7,8 @@ import pyqtgraph as pg
 from vibration import load_dll,MultiEngine
 from wave_tcp import receive,Continuity,NO_TRIGGER,Frame
 from analysis_modes import Sine,Shock
+from graph_properties import GraphManager,FormattedAxis
+from desktop_menu import DesktopMenus
 class Latest:
     def __init__(self):self.lock=threading.Lock();self.value=None;self.replaced=0
     def put(self,value):
@@ -74,7 +76,7 @@ class Dashboard(QtWidgets.QMainWindow):
     PAGES=["Live monitor","Random / FRF","Swept sine","Transient / SRS","Acquisition setup","Channel setup","Diagnostics"]
     COLORS=["#1476b8","#da7937","#16937c","#9b60b4"]
     def __init__(self,dll=None):
-        super().__init__();self.dll=dll;self.worker=None;self.frame=None;self.fault=False;self.channels=0;self.displayed=None;self.sine_history=[];self.last_sine=None;self.dark=False;self.plots=[];self.empty_items={};self.selection_busy=False;self.page_number=0;self.grid_plots=[];self.extra_curves={};self.cursor_manual=False
+        super().__init__();self.dll=dll;self.worker=None;self.frame=None;self.fault=False;self.channels=0;self.displayed=None;self.sine_history=[];self.last_sine=None;self.dark=False;self.plots=[];self.empty_items={};self.selection_busy=False;self.page_number=0;self.grid_plots=[];self.extra_curves={};self.cursor_manual=False;self.graphs=GraphManager(self);self.saved_selection=None
         self.setWindowTitle("Vibration DAS | Acquisition workstation");self.resize(1480,900);self.setMinimumSize(960,650)
         root=QtWidgets.QWidget(objectName="root");self.setCentralWidget(root);outer=QtWidgets.QVBoxLayout(root);outer.setContentsMargins(0,0,0,0);outer.setSpacing(0)
         header=QtWidgets.QFrame(objectName="header");h=QtWidgets.QHBoxLayout(header);h.setContentsMargins(16,9,16,9);h.setSpacing(10)
@@ -107,7 +109,7 @@ class Dashboard(QtWidgets.QMainWindow):
         self.nav.currentChanged.connect(self.navigate);self.navigate(0);self.buttons(False)
         self.theme.currentTextChanged.connect(self.apply_theme);self.apply_range.clicked.connect(self.range_changed);self.db.toggled.connect(self.range_changed);self.logfreq.toggled.connect(self.range_changed)
         self.range_low.editingFinished.connect(self.range_changed);self.range_high.editingFinished.connect(self.range_changed)
-        self.apply_theme("Light");self.range_changed()
+        self.menus=DesktopMenus(self);self.apply_theme("Light");self.range_changed()
     def nav_icon(self,symbol):
         pix=QtGui.QPixmap(20,20);pix.fill(QtCore.Qt.GlobalColor.transparent);p=QtGui.QPainter(pix);p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
         p.setPen(QtGui.QPen(QtGui.QColor("#1769d2"),1.6,QtCore.Qt.PenStyle.SolidLine,QtCore.Qt.PenCapStyle.RoundCap,QtCore.Qt.PenJoinStyle.RoundJoin))
@@ -140,7 +142,7 @@ class Dashboard(QtWidgets.QMainWindow):
         QLineEdit,QComboBox,QSpinBox,QDoubleSpinBox{{min-height:26px;padding:3px 6px;border:1px solid {border};border-radius:5px;background:{card}}}
         QTableWidget{{background:{card};alternate-background-color:{bg};gridline-color:{grid};border:1px solid {border};selection-background-color:{soft};selection-color:{ink}}}
         QHeaderView::section{{background:{grid};padding:6px;border:0;font-weight:600}} QSplitter::handle{{background:{border}}}
-        QCheckBox{{spacing:6px}} QStatusBar{{background:{card};border-top:1px solid {border}}} QScrollArea{{border:0;background:{bg}}}
+        QMenuBar,QMenu{{background:{card};color:{ink}}} QMenuBar::item:selected,QMenu::item:selected{{background:{soft};color:{blue}}} QCheckBox{{spacing:6px}} QStatusBar{{background:{card};border-top:1px solid {border}}} QScrollArea{{border:0;background:{bg}}}
         """)
         self.set_state(self.state.text())
         for p in self.plots:self.style_plot(p)
@@ -167,8 +169,8 @@ class Dashboard(QtWidgets.QMainWindow):
         else:self.pages.addWidget(p)
         return l
     def plot(self,title,y,x,color):
-        p=pg.PlotWidget(background="w");p.setTitle(title,color="#182b40",size="11pt");p.setLabel("left",y);p.setLabel("bottom",x);p.showGrid(x=True,y=True,alpha=.16)
-        self.plots.append(p);self.style_plot(p);return p,p.plot(pen=pg.mkPen(color,width=1.3))
+        p=pg.PlotWidget(background="w",axisItems={"bottom":FormattedAxis(orientation="bottom"),"left":FormattedAxis(orientation="left")});p.setTitle(title,color="#182b40",size="11pt");p.setLabel("left",y);p.setLabel("bottom",x);p.showGrid(x=True,y=True,alpha=.16)
+        self.plots.append(p);self.style_plot(p);self.graphs.register(p,title or 'grid');return p,p.plot(pen=pg.mkPen(color,width=1.3))
     def empty_plot(self,p,message):
         item=pg.TextItem(message,color="#64748b",anchor=(.5,.5));item.setFont(QtGui.QFont("Segoe UI",10));p.addItem(item,ignoreBounds=True)
         def position(*args):
@@ -200,7 +202,7 @@ class Dashboard(QtWidgets.QMainWindow):
         self.table=self.table_widget(["Channel","RMS","Min","Max","Peak"]);self.table.setTextElideMode(QtCore.Qt.TextElideMode.ElideNone);self.table.setWordWrap(False);self.table.setHorizontalScrollMode(QtWidgets.QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.table.horizontalHeader().setSectionResizeMode(QtWidgets.QHeaderView.ResizeMode.Interactive);self.table.horizontalHeader().setMinimumSectionSize(68);self.table.setColumnWidth(0,142)
         for j in range(1,5):self.table.setColumnWidth(j,76)
-        g.setMinimumWidth(220);gl.addWidget(self.table);sp.addWidget(g);sp.setSizes([1000,390]);sp.setStretchFactor(0,3);sp.setStretchFactor(1,1)
+        self.channel_panel=g;g.setMinimumWidth(220);gl.addWidget(self.table);sp.addWidget(g);sp.setSizes([1000,390]);sp.setStretchFactor(0,3);sp.setStretchFactor(1,1)
         bottom=QtWidgets.QHBoxLayout();self.cursor=QtWidgets.QCheckBox("Peak / FFT cursor");self.cursor.setChecked(True);self.cursor_value=QtWidgets.QLabel("—");bottom.addWidget(self.cursor);bottom.addWidget(self.cursor_value,1);l.addLayout(bottom)
         self.cursor.toggled.connect(self.cursor_line.setVisible);self.cursor_line.sigPositionChangeFinished.connect(self.cursor_moved);self.search.textChanged.connect(self.filter_channels)
         self.table.cellClicked.connect(lambda r,c:self.channel.setCurrentIndex(r));self.table.itemChanged.connect(self.selection_changed);self.all_btn.clicked.connect(lambda:self.set_all(True));self.none_btn.clicked.connect(lambda:self.set_all(False))
@@ -233,10 +235,10 @@ class Dashboard(QtWidgets.QMainWindow):
     def rebuild_grid(self,n):
         if len(self.grid_plots)==n:return
         for p,line in self.grid_plots:
-            self.grid_layout.removeWidget(p);self.plots.remove(p);p.deleteLater()
+            self.grid_layout.removeWidget(p);self.plots.remove(p);self.graphs.unregister(p);p.deleteLater()
         self.grid_plots=[];cols={1:1,4:2,8:2,16:4}[n]
         for i in range(n):
-            p,line=self.plot("","Amplitude","",self.COLORS[0]);p.setMinimumSize(175,142 if n==16 else 160);self.grid_layout.addWidget(p,i//cols,i%cols);self.grid_plots.append((p,line))
+            p,line=self.plot("","Amplitude","",self.COLORS[0]);self.graphs.set_key(p,f"Grid {i+1:02d}");p.setMinimumSize(175,142 if n==16 else 160);self.grid_layout.addWidget(p,i//cols,i%cols);self.grid_plots.append((p,line))
         for col in range(cols):self.grid_layout.setColumnStretch(col,1)
     def auto_scale(self):
         for p in self.plots:p.enableAutoRange()
@@ -275,7 +277,7 @@ class Dashboard(QtWidgets.QMainWindow):
         if self.layout_mode.currentText()=="Overlay":
             for i in list(self.extra_curves):
                 if i not in ids or i==c:
-                    p,q=self.extra_curves.pop(i);self.wave.removeItem(p);self.spec.removeItem(q)
+                    p,q=self.extra_curves.pop(i);self.wave.removeItem(p);self.spec.removeItem(q);self.graphs.forget(self.wave,p);self.graphs.forget(self.spec,q)
             for i in ids:
                 if i==c:p,q=self.wave_line,self.spec_line
                 else:
@@ -283,10 +285,10 @@ class Dashboard(QtWidgets.QMainWindow):
                     p,q=self.extra_curves[i]
                 pen=pg.mkPen(self.color(i),width=1.15);p.setPen(pen);q.setPen(pen)
                 # Peak-preserving display reduction only. Cursor and CSV retain full-resolution spectrum.
-                tx,y=self.reduce_display(t,f.data[i]);p.setData(tx,y)
-                if a is not None:q.setData(hz,self.spectrum_values(a[i]))
+                tx,y=self.reduce_display(t,f.data[i]);self.graphs.data(self.wave,p,tx,y,f'CH{i+1:03d}',self.names[i])
+                if a is not None:self.graphs.data(self.spec,q,hz,a[i],f'CH{i+1:03d}',self.names[i],spectrum=True)
                 else:q.setData([],[])
-            if c<0:self.wave_line.setData([],[]);self.spec_line.setData([],[])
+            if c<0:self.wave_line.setData([],[]);self.spec_line.setData([],[]);self.graphs.forget(self.wave,self.wave_line);self.graphs.forget(self.spec,self.spec_line)
             if tr is not None and f.first<=tr<f.first+f.data.shape[1]:self.trigger_marker.setValue((tr-f.first)*1000/f.fs);self.trigger_marker.show()
             else:self.trigger_marker.hide()
             self.set_spectrum_range(self.spec,hz)
@@ -294,14 +296,14 @@ class Dashboard(QtWidgets.QMainWindow):
             n=int(self.grid_size.currentText());self.rebuild_grid(n);chunk=ids[self.page_number*n:(self.page_number+1)*n];fft=self.grid_domain.currentText()=="FFT"
             for k,(p,line) in enumerate(self.grid_plots):
                 if k>=len(chunk):p.setTitle("No selected channel");line.setData([],[]);continue
-                i=chunk[k];p.setTitle(f"CH{i+1:03d} · {self.names[i]}" if self.names[i]!=f"CH{i+1:03d}" else f"CH{i+1:03d}",color="#b8cbe0" if self.dark else "#42566e",size="10pt")
+                i=chunk[k];self.graphs.set_key(p,f"Grid {self.grid_domain.currentText()} {k+1:02d}");p.setTitle(f"CH{i+1:03d} · {self.names[i]}" if self.names[i]!=f"CH{i+1:03d}" else f"CH{i+1:03d}",color="#b8cbe0" if self.dark else "#42566e",size="10pt")
                 line.setPen(pg.mkPen(self.color(i),width=1.2));p.setLabel("bottom","Frequency (Hz)" if fft else "Time (ms)");p.setLabel("left","dB re 1 unit" if fft and self.db.isChecked() else self.units[i])
                 if fft:
                     self.set_spectrum_range(p,hz)
-                    if a is not None:line.setData(hz,self.spectrum_values(a[i]))
+                    if a is not None:self.graphs.data(p,line,hz,a[i],f"CH{i+1:03d}",self.names[i],spectrum=True)
                     else:line.setData([],[])
                 else:
-                    p.setLogMode(x=False,y=False);p.enableAutoRange(axis="x");tx,y=self.reduce_display(t,f.data[i]);line.setData(tx,y)
+                    p.setLogMode(x=False,y=False);p.enableAutoRange(axis="x");tx,y=self.reduce_display(t,f.data[i]);self.graphs.data(p,line,tx,y,f"CH{i+1:03d}",self.names[i])
         if self.cursor.isChecked() and a is not None and c>=0:
             if not self.cursor_manual:
                 lo,hi=self.limits(hz);mask=np.flatnonzero((hz>=lo)&(hz<=hi))
@@ -309,6 +311,7 @@ class Dashboard(QtWidgets.QMainWindow):
                     k=mask[np.argmax(a[c,mask])];x=hz[k];self.cursor_line.setValue(np.log10(max(x,1e-30)) if self.logfreq.isChecked() else x)
             self.update_cursor()
         else:self.cursor_value.setText("—")
+        self.graphs.refresh_all()
     @staticmethod
     def reduce_display(t,y):
         # Keep full resolution for ordinary blocks and exact extrema for larger ones.
@@ -322,12 +325,13 @@ class Dashboard(QtWidgets.QMainWindow):
         f,r,*_=self.displayed;rc=self.random_channel.currentIndex();hz=r["frequency"]
         if not 0<=rc<f.data.shape[0]:return
         if r["psd"] is not None:
-            self.psd_line.setData(hz,self.spectrum_values(r["psd"][rc],True));self.psd.setLabel("left","dB re 1 unit²/Hz" if self.db.isChecked() else self.units[rc]+"²/Hz");self.empty_items[self.psd].hide();self.set_spectrum_range(self.psd,hz)
+            self.graphs.data(self.psd,self.psd_line,hz,r["psd"][rc],f"CH{rc+1:03d}",self.names[rc],spectrum=True,power=True);self.psd.setLabel("left","dB re 1 unit²/Hz" if self.db.isChecked() else self.units[rc]+"²/Hz");self.empty_items[self.psd].hide();self.set_spectrum_range(self.psd,hz)
         if r.get("cross") is not None:
-            q=r["cross"]["bins"][rc];self.frf_line.setData(hz,np.hypot(q["h1_re"],q["h1_im"]));self.coherence_line.setData(hz,q["coherence"])
+            q=r["cross"]["bins"][rc];self.graphs.data(self.frf,self.frf_line,hz,np.hypot(q["h1_re"],q["h1_im"]),f"CH{rc+1:03d}",self.names[rc]);self.graphs.data(self.coherence,self.coherence_line,hz,q["coherence"],f"CH{rc+1:03d}",self.names[rc])
             self.empty_items[self.frf].hide();self.empty_items[self.coherence].hide()
         else:
             self.frf_line.setData([],[]);self.coherence_line.setData([],[]);self.empty_items[self.frf].show();self.empty_items[self.coherence].show()
+        self.graphs.refresh_all()
     def make_random(self):
         l=self.page();self.random_note=QtWidgets.QLabel("PSD is available during every run. Select Random / FRF in Acquisition setup for reference-based FRF and coherence.");self.random_note.setWordWrap(True);l.addWidget(self.random_note)
         self.random_channel=QtWidgets.QComboBox();self.random_channel.addItem("CH001");l.addWidget(self.random_channel)
@@ -416,6 +420,7 @@ class Dashboard(QtWidgets.QMainWindow):
         for w in self.setup_controls:w.setEnabled(not running)
         self.config.setEnabled(not running);self.load_channels.setEnabled(not running)
         self.export_btn.setEnabled(self.displayed is not None)
+        if hasattr(self,"menus"):self.menus.sync(running)
         if not running:self.mode_changed(self.analysis.currentText())
     def connect_source(self):
         if self.worker and self.worker.isRunning():return
@@ -429,7 +434,7 @@ class Dashboard(QtWidgets.QMainWindow):
         if self.worker:self.worker.deleteLater()
         self.names=[r[1] for r in rows];self.units=[r[3] for r in rows];self.frame=None;self.displayed=None;self.fault=False;self.sine_history=[];self.last_sine=None;self.event_table.setRowCount(0);self.freeze.setChecked(False)
         for p,q in self.extra_curves.values():self.wave.removeItem(p);self.spec.removeItem(q)
-        self.extra_curves.clear()
+        self.extra_curves.clear();self.graphs.clear_data()
         for p,line in self.grid_plots:line.setData([],[])
         for item in self.empty_items.values():item.show()
         self.cursor_manual=False
@@ -446,7 +451,7 @@ class Dashboard(QtWidgets.QMainWindow):
             for j in range(5):
                 item=QtWidgets.QTableWidgetItem(names[i] if j==0 else "—")
                 if j==0:
-                    item.setFlags(item.flags()|QtCore.Qt.ItemFlag.ItemIsUserCheckable);item.setCheckState(QtCore.Qt.CheckState.Checked if i==0 else QtCore.Qt.CheckState.Unchecked);item.setForeground(self.color(i));item.setToolTip(names[i])
+                    item.setFlags(item.flags()|QtCore.Qt.ItemFlag.ItemIsUserCheckable);item.setCheckState(QtCore.Qt.CheckState.Checked if (i in self.saved_selection if self.saved_selection is not None else i==0) else QtCore.Qt.CheckState.Unchecked);item.setForeground(self.color(i));item.setToolTip(names[i])
                 self.table.setItem(i,j,item)
         # Keep complete IDs and names accessible at smaller widths through horizontal scrolling.
         self.table.setColumnWidth(0,max(142,min(360,self.table.sizeHintForColumn(0)+24)))
@@ -495,17 +500,18 @@ class Dashboard(QtWidgets.QMainWindow):
         if r.get("sine") is not None:
             self.empty_items[self.sine_plot].hide();self.empty_items[self.sine_phase].hide()
             info,rows=r["sine"];k=self.sine_channel.currentIndex();x=rows[k];self.sine_values.setText(f"{info.frequency_hz:.2f} Hz | Fundamental RMS {x['fundamental_rms']:.5g} | Broadband RMS {x['broadband_rms']:.5g} | Transmissibility {x['transmissibility']:.4g}")
-            self.sine_line.setData([a for a,b in self.sine_history],[b[k]["fundamental_peak"] for a,b in self.sine_history],symbol="o",symbolSize=3)
-            self.sine_phase_line.setData([a for a,b in self.sine_history],[np.degrees(b[k]["phase_rad"]) for a,b in self.sine_history],symbol="o",symbolSize=3)
+            self.graphs.data(self.sine_plot,self.sine_line,[a for a,b in self.sine_history],[b[k]["fundamental_peak"] for a,b in self.sine_history],f"CH{k+1:03d}",self.names[k],symbol="o",symbolSize=3)
+            self.graphs.data(self.sine_phase,self.sine_phase_line,[a for a,b in self.sine_history],[np.degrees(b[k]["phase_rad"]) for a,b in self.sine_history],f"CH{k+1:03d}",self.names[k],symbol="o",symbolSize=3)
         elif self.analysis.currentText()=="Swept sine":self.empty_items[self.sine_plot].show();self.empty_items[self.sine_phase].show();self.sine_values.setText("Awaiting valid reference");self.sine_line.setData([],[]);self.sine_phase_line.setData([],[])
         if r.get("shock") is not None:
             self.empty_items[self.event_wave].hide();self.empty_items[self.srs].hide()
-            i,hz,bins,raw=r["shock"];self.event_wave_line.setData(np.arange(len(raw))/f.fs,raw);self.srs_line.setData(hz,bins["primary_maximax"]);self.srs_residual.setData(hz,bins["residual_maximax"]);self.shock_values.setText(f"{'FINAL' if i.state==2 else 'PRELIMINARY'} | Trigger {i.trigger_sample:,} | Samples {i.accepted_samples:,}")
+            i,hz,bins,raw=r["shock"];self.graphs.data(self.event_wave,self.event_wave_line,np.arange(len(raw))/f.fs,raw,"event","Triggered waveform");self.graphs.data(self.srs,self.srs_line,hz,bins["primary_maximax"],"primary","Primary maximax");self.graphs.data(self.srs,self.srs_residual,hz,bins["residual_maximax"],"residual","Residual maximax");self.shock_values.setText(f"{'FINAL' if i.state==2 else 'PRELIMINARY'} | Trigger {i.trigger_sample:,} | Samples {i.accepted_samples:,}")
         if value is not None:
             self.selection_busy=True
             for i,s in enumerate(r["stats"]):
                 for j,k in enumerate(("rms","minimum","maximum","peak"),1):self.table.item(i,j).setText(f"{s[k]:.5g}")
             self.selection_busy=False
+        self.graphs.refresh_all()
     def export(self):
         if self.displayed is None:return
         f,r,*_=self.displayed
