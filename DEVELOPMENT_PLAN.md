@@ -123,3 +123,5 @@ TDMS/reliable acquisition follow-up: npTDMS channel segments in engineering unit
 Independent network, recorder and DSP path: bounded 8-frame raw queue; only analysis queue may skip (explicit diagnostic). Reliable VIB1 TCP opt-in with cumulative ACK after writer checkpoint, retained pending frame and reconnect replay. Simulator modes fixed/swept/random/shock. TDMS default in GUI, raw still selectable. Physical Network Streams sender adapter and endurance not qualified. Tests pending.
 
 Added all-channel optional live SRS, TDMS prefix recovery, reliable TCP and slow-disk/slow-DSP/forced-disconnect sample comparison tests. Protocol documented in rust/docs/RELIABLE_RECORDING.md. Real NI Network Streams receiver and process-restart resume NOT qualified. Windows CI pending; no merge.
+
+Run #105 passed the PDF lock fix (full Windows suite). TDMS failed-segment recovery preserves the last committed prefix; injected partial segment test added. Latest full verification pending.

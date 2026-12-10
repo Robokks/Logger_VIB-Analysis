@@ -63,7 +63,7 @@ class EventCapture:
         if channel not in self.ids:raise ValueError("Trigger channel must be available and enabled")
         if not math.isfinite(fs) or not 1<=fs<=1e6 or not .05<=seconds<=86400:raise ValueError("Invalid rate or duration (0.05–86400 s)")
         if storage not in ("Raw voltage","TDMS engineering"):raise ValueError("Invalid recording format")
-        self.storage=storage;self.durable=durable;self.tdms=None;self.committed_bytes=0
+        self.storage=storage;self.durable=durable;self.tdms=None;self.committed_bytes=0;self.committed_count=0
         self.fs=fs;self.channel=channel;self.target=round(fs*seconds);self.count=0
         if self.target<1:raise ValueError("Duration too short")
         self.folder=pathlib.Path(folder).expanduser().resolve();self.folder.mkdir(parents=True,exist_ok=True)
@@ -72,7 +72,7 @@ class EventCapture:
         if shutil.disk_usage(self.folder).free<self.bytes_required+64*1024**2:raise OSError(f"Insufficient disk: need {self.bytes_required/1e9:.3f} GB plus reserve")
         self.trigger=Trigger(mode,threshold);self.state="ARMED";self.first=None;self.run=None;self.path=None;self.file=None;self.reason="";self.last_checkpoint=0.;self.last_sine=None
     def metadata(self):
-        return {"format":"VIB-tdms-1" if self.tdms is not None or self.storage=="TDMS engineering" else "VIB-raw-1","source":"TCP simulator","state":self.state,"reason":self.reason,"run":self.run,"first_sample":self.first,"next_sample":None if self.first is None else self.first+self.count,"sample_rate_hz":self.fs,"samples_per_channel":self.count,"target_samples_per_channel":self.target,"channel_ids":[self.rows[i][0] for i in self.ids],"layout":"TDMS channels" if self.storage=="TDMS engineering" else "sample-major","dtype":"<f4","input_unit":"engineering" if self.storage=="TDMS engineering" else "V","committed_bytes":self.committed_bytes,"trigger":{"mode":self.trigger.mode,"channel":self.rows[self.channel][0],"threshold_engineering":self.trigger.threshold},"setup":"channels.csv","data":"waveform.tdms" if self.storage=="TDMS engineering" else "voltage.f32"}
+        return {"format":"VIB-tdms-1" if self.tdms is not None or self.storage=="TDMS engineering" else "VIB-raw-1","source":"TCP simulator","state":self.state,"reason":self.reason,"run":self.run,"first_sample":self.first,"next_sample":None if self.first is None else self.first+(self.committed_count if self.storage=="TDMS engineering" else self.count),"sample_rate_hz":self.fs,"samples_per_channel":self.committed_count if self.storage=="TDMS engineering" else self.count,"target_samples_per_channel":self.target,"channel_ids":[self.rows[i][0] for i in self.ids],"layout":"TDMS channels" if self.storage=="TDMS engineering" else "sample-major","dtype":"<f4","input_unit":"engineering" if self.storage=="TDMS engineering" else "V","committed_bytes":self.committed_bytes,"trigger":{"mode":self.trigger.mode,"channel":self.rows[self.channel][0],"threshold_engineering":self.trigger.threshold},"setup":"channels.csv","data":"waveform.tdms" if self.storage=="TDMS engineering" else "voltage.f32"}
     def checkpoint(self):
         if not self.path:return
         tmp=self.path/"event.json.tmp"
@@ -115,7 +115,7 @@ class EventCapture:
             self.flush_data();self.checkpoint()
         return event
     def flush_data(self):
-        self.file.flush();os.fsync(self.file.fileno());self.committed_bytes=self.file.tell()
+        self.file.flush();os.fsync(self.file.fileno());self.committed_bytes=self.file.tell();self.committed_count=self.count
     def store_sine(self,result):
         if result is None or self.path is None or self.state not in ("CAPTURING","COMPLETE"):return
         info,rows=result
@@ -132,7 +132,7 @@ class EventCapture:
         if self.file:
             try:
                 if self.tdms is not None:self.tdms.close()
-                self.flush_data()
+                if state!="FAULT":self.flush_data()
             except OSError as exc:self.state="FAULT";self.reason=str(exc)
             finally:self.file.close();self.file=None
         if self.path:self.checkpoint()

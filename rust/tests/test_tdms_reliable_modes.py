@@ -29,6 +29,18 @@ class Recording(unittest.TestCase):
             with (e.path/"waveform.tdms").open("ab") as f:f.write(b"TDSm incomplete tail")
             original=(e.path/"waveform.tdms").stat().st_size
             r=Run(e.path);self.assertGreater(r.trailing,0);np.testing.assert_array_equal(r.extract("CH003")[1],y[2]);self.assertEqual((e.path/"waveform.tdms").stat().st_size,original);del r
+    def test_failed_segment_never_advances_checkpoint(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            e=EventCapture(defaults(),2,1000,tmp,.2,"Manual",0,0,storage="TDMS engineering",durable=True)
+            x=np.arange(100,dtype=np.float32).reshape(2,50)
+            e.feed(Frame(1,0,0,NO_TRIGGER,1000.,0,x),x,True);before=e.committed_bytes
+            def broken(data):
+                e.file.write(b"TDSm partial segment");raise OSError("Simulated disk write failure")
+            with patch.object(e.tdms,"write",side_effect=broken):
+                with self.assertRaises(OSError):e.feed(Frame(1,1,50,NO_TRIGGER,1000.,0,x),x)
+            e.fail("Simulated disk write failure")
+            self.assertEqual(e.committed_bytes,before);self.assertEqual(e.committed_count,50)
+            run=Run(e.path);self.assertEqual(run.state,"FAULT");self.assertEqual(run.count,50);np.testing.assert_array_equal(run.extract("CH002")[1],x[1]);del run
     def test_tdms_abrupt_process_exit(self):
         with tempfile.TemporaryDirectory() as tmp:
             script="import os,sys,numpy as np; from acquisition_part1 import EventCapture,defaults; from wave_tcp import Frame,NO_TRIGGER; e=EventCapture(defaults(),2,1000,sys.argv[1],1,'Manual',0,0,storage='TDMS engineering'); x=np.arange(200,dtype=np.float32).reshape(2,100); e.feed(Frame(1,0,0,NO_TRIGGER,1000.,0,x),x,True); os._exit(9)"

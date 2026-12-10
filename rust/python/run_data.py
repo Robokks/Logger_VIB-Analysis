@@ -30,7 +30,8 @@ class Run:
                         dst.write(chunk);remaining-=len(chunk)
             with TdmsFile.open(self.tdms_path) as f:
                 lengths=[len(f["Waveforms"][ch]) for ch in self.ids]
-            self.count=min([self.checkpoint_count,*lengths]);self.data=None
+            if any(n<self.checkpoint_count for n in lengths):raise ValueError("TDMS data shorter than durable checkpoint")
+            self.count=self.checkpoint_count;self.data=None
             if self.count<1:raise ValueError("No committed TDMS samples")
             if self.state=="COMPLETE" and (any(n!=self.count for n in lengths) or self.count!=self.checkpoint_count or self.trailing):raise ValueError("Complete TDMS size mismatch")
             return
