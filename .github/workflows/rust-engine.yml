@@ -34,6 +34,9 @@ jobs:
       - run: python tests/test_tcp_dashboard.py
         env:
           QT_QPA_PLATFORM: offscreen
+      - run: python tests/test_workstation_ui.py
+        env:
+          QT_QPA_PLATFORM: offscreen
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
@@ -62,6 +65,7 @@ jobs:
             rust/python/*.py
             rust/endurance-smoke.json
             rust/dashboard-ci.png
+            rust/workstation-*.png
             rust/dist/vibration-engine-windows-x64.zip
             rust/dependency-tree.txt
             rust/dll-dependencies.txt
