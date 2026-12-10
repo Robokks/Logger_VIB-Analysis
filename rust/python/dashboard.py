@@ -81,7 +81,9 @@ class Receiver(QtCore.QThread):
                             try:
                                 event=self.capture.feed(raw,f.data,manual)
                                 self.capture_status=self.capture.status()
-                                if event is not None:self.trigger=event;self.events.append((f.run,event,event/f.fs));self.events=self.events[-1000:]
+                                if event is not None:
+                                    self.trigger=event;self.events.append((f.run,event,event/f.fs));self.events=self.events[-1000:]
+                                    if shock:f=Frame(f.run,f.seq,f.first,event,f.fs,f.flags|1,f.data)
                             except Exception as exc:
                                 try:self.capture.fail(str(exc))
                                 except OSError:pass

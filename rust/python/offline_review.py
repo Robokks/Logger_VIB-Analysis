@@ -4,6 +4,7 @@ import numpy as np
 from run_review import RunReview
 from offline_sine import sine_result,concat_sine
 from offline_random import random_result,products
+from offline_transient import transient_result,srs_products
 from run_data import export_series
 class OfflineReview(RunReview):
     def __init__(self,owner):
@@ -23,6 +24,34 @@ class OfflineReview(RunReview):
         self.octave=QtWidgets.QComboBox();self.octave.addItems(["1","3","6","12","24"])
         for i,(label,widget) in enumerate([("Spectral lines",self.lines),("Averages",self.averages),("Overlap %",self.overlap),("Window",self.random_window),("Average",self.random_avg),("Bands/octave",self.octave)]):rf.addWidget(QtWidgets.QLabel(label),0,i);rf.addWidget(widget,1,i)
         b=QtWidgets.QPushButton("Analyze random");b.clicked.connect(self.random);rf.addWidget(b,2,0,1,3)
+        shock=QtWidgets.QGroupBox("Transient / SRS re-analysis");sf=QtWidgets.QGridLayout(shock);self.layout().insertWidget(4,shock)
+        self.srs_damp=self.number(1,99,5);self.srs_lo=self.number(1,19999,100);self.srs_hi=self.number(2,20000,10000);self.srs_div=QtWidgets.QComboBox();self.srs_div.addItems(["1","3","6","12","24"]);self.srs_div.setCurrentText("6")
+        self.hp=self.number(0,100000,0);self.dc=QtWidgets.QCheckBox("Remove DC");self.trend=QtWidgets.QCheckBox("Remove trend")
+        for i,(label,widget) in enumerate([("Damping %",self.srs_damp),("Min Hz",self.srs_lo),("Max Hz",self.srs_hi),("Bands/octave",self.srs_div),("HP Hz",self.hp)]):sf.addWidget(QtWidgets.QLabel(label),0,i);sf.addWidget(widget,1,i)
+        sf.addWidget(self.dc,1,5);sf.addWidget(self.trend,1,6);b=QtWidgets.QPushButton("Analyze transient");b.clicked.connect(self.transient);sf.addWidget(b,2,0,1,3)
+        self.tolerance=None;b=QtWidgets.QPushButton("Load SRS tolerance CSV");b.clicked.connect(self.load_tolerance);sf.addWidget(b,2,3,1,3)
+    def load_tolerance(self):
+        p,_=QtWidgets.QFileDialog.getOpenFileName(self,"SRS reference / tolerance (Hz, reference, lower, upper)","","CSV (*.csv)")
+        if p:
+            try:
+                x=np.loadtxt(p,delimiter=",",skiprows=1,ndmin=2)
+                if x.shape[1]!=4 or not np.isfinite(x).all() or np.any(np.diff(x[:,0])<=0) or np.any(x[:,2]>x[:,3]):raise ValueError("Expected increasing Hz, reference, lower, upper")
+                self.tolerance=x;self.info.setText("Tolerance loaded")
+            except Exception as e:self.fail(e)
+    def transient(self):
+        try:
+            if not self.runs:raise ValueError("Select recorded runs")
+            self.processed=[]
+            for r in self.runs:
+                x,y=r.extract(self.channel.currentText(),round(self.start.value()*r.fs),min(2_000_000,max(2,round(self.seconds.value()*r.fs))))
+                z=transient_result(y,r.fs,self.srs_damp.value()/100,self.srs_lo.value(),self.srs_hi.value(),int(self.srs_div.currentText()),self.lp.value(),self.hp.value(),self.dc.isChecked(),self.trend.isChecked(),self.owner.dll)
+                p=srs_products(z,r.fs);self.processed.extend((r.path.name+" "+k,a,b,u) for k,a,b,u in p)
+                self.add_plot(r.path.name+" time",[(p[0][0],p[0][1],p[0][2])]);curves=[(k,a,b) for k,a,b,u in p[1:]]
+                if self.tolerance is not None:
+                    curves.extend((name,self.tolerance[:,0],self.tolerance[:,i]) for i,name in enumerate(("Reference","Lower tolerance","Upper tolerance"),1))
+                self.add_plot(r.path.name+" SRS",curves)
+            self.info.setText("Offline transient and all SRS components ready")
+        except Exception as e:self.fail(e)
     def random(self):
         try:
             if not self.runs:raise ValueError("Select recorded runs")
