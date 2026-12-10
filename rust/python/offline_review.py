@@ -107,7 +107,6 @@ class OfflineReview(RunReview):
     def transient(self):
         try:
             if not self.runs:raise ValueError("Select recorded runs")
-            self.processed=[]
             for r in self.runs:
                 x,y=r.extract(self.channel.currentText(),round(self.start.value()*r.fs),min(2_000_000,max(2,round(self.seconds.value()*r.fs))))
                 if self.use_derived.isChecked():
@@ -124,7 +123,7 @@ class OfflineReview(RunReview):
     def random(self):
         try:
             if not self.runs:raise ValueError("Select recorded runs")
-            self.processed=[]
+            band_results=[]
             for r in self.runs:
                 z=random_result(self.wave_pair(r),r.fs,int(self.lines.value()),int(self.averages.value()),self.random_avg.currentIndex(),self.overlap.value(),self.random_window.currentIndex(),self.target.value(),self.lp.value(),self.owner.dll)
                 p=products(z,1,int(self.octave.currentText()),self.owner.dll)
@@ -132,12 +131,12 @@ class OfflineReview(RunReview):
                 title=self.add_plot(r.path.name+" Frequency-bin RMS / min / max",[("RMS",hz,rms),("Minimum",hz,minimum),("Maximum",hz,maximum)])
                 unit=r.rows[self.channel.currentText()][3]
                 self.processed.extend((r.path.name+" "+k,hz,v,unit) for k,v in [("Bin RMS",rms),("Bin minimum",minimum),("Bin maximum",maximum)])
-                self.rms_readout.setText(f"{r.path.name} | {self.rms_low.value():g}–{self.rms_high.value():g} Hz RMS = {brms:.7g} {unit} ({windows} windows)")
+                band_results.append(f"{r.path.name} | {self.rms_low.value():g}–{self.rms_high.value():g} Hz RMS = {brms:.7g} {unit} ({windows} windows)")
                 self.processed.append((r.path.name+" Band RMS",np.array([(self.rms_low.value()+self.rms_high.value())/2]),np.array([brms]),unit))
                 for name,x,y,unit in p:
                     label=r.path.name+" "+name;self.processed.append((label,x,y,unit));self.add_plot(label,[(name,x,np.abs(y) if np.iscomplexobj(y) else y)])
                     if name=="FRF H1":self.add_plot(label+" Nyquist",[("H1",y.real,y.imag)])
-            self.refresh_series();self.pick.setCurrentText(title);self.info.setText("Random results ready. RMS/min/max use all complete windows, independently of DLL averaging.")
+            self.rms_readout.setText(" | ".join(band_results));self.rms_readout.setToolTip("\n".join(band_results));self.refresh_series();self.pick.setCurrentText(title);self.info.setText("Random results ready. RMS/min/max use all complete windows, independently of DLL averaging.")
         except Exception as e:self.fail(e)
     def waterfall(self):
         try:
@@ -194,7 +193,7 @@ class OfflineReview(RunReview):
         try:
             results=[sine_result(self.wave_pair(r),r.fs,self.lo_s.value(),self.hi_s.value(),self.band.value(),self.bandmode.currentIndex(),self.target.value(),self.lp.value(),self.owner.dll) for r in self.runs]
             f,a=concat_sine(results);ch=a[:,1]
-            self.processed=[(k,f,ch[k],u) for k,u in [("fundamental_peak",""),("fundamental_rms",""),("broadband_rms",""),("phase_rad","rad"),("transmissibility","ratio")]]
+            self.processed.extend((k,f,ch[k],u) for k,u in [("fundamental_peak",""),("fundamental_rms",""),("broadband_rms",""),("phase_rad","rad"),("transmissibility","ratio")])
             self.add_plot("Tracked response",[(k,f,ch[k]) for k in ("fundamental_rms","broadband_rms")]);self.add_plot("Phase", [("Phase rad",f,ch["phase_rad"])]);self.add_plot("Transmissibility",[("Ratio",f,ch["transmissibility"])])
             self.refresh_series();self.info.setText(f"{len(results)} runs concatenated; {len(f)} valid tracking windows")
         except Exception as e:self.fail(e)

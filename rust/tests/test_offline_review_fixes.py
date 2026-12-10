@@ -3,7 +3,7 @@ import os,sys,pathlib,unittest,tempfile
 os.environ.setdefault("QT_QPA_PLATFORM","windows")
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]/"python"))
 import numpy as np
-from PySide6 import QtWidgets
+from PySide6 import QtWidgets,QtTest,QtCore
 from scipy.signal import butter,sosfilt
 from dashboard import Dashboard
 from offline_review import OfflineReview
@@ -42,7 +42,9 @@ class OfflineFixes(unittest.TestCase):
         self.assertEqual(v.sine_batch(True,p.with_name("selected.pdf")),2,v.info.text())
     def test_cursor(self):
         p=PlotReview(self.w,include_live=False);key=p.add_plot("Cursor",[("A",np.arange(5),np.arange(5)**2)])
-        self.assertEqual(p.track_at(key,2.1,4),("A",2.,4.));self.assertIn("Y 4",p.track_readout.text());p.close()
+        self.assertEqual(p.track_at(key,2.1,4),("A",2.,4.));self.assertIn("Y 4",p.track_readout.text());p.show();QtTest.QTest.qWait(100)
+        plot=p.plots[key];scene=plot.plotItem.vb.mapViewToScene(QtCore.QPointF(3,9));pos=plot.mapFromScene(scene);QtTest.QTest.mouseMove(plot.viewport(),pos);QtTest.QTest.qWait(100)
+        self.assertIn("Y 9",p.track_readout.text());p.close()
     def test_recorded_waterfall_and_pdf(self):
         v=self.v;v.waterfall();self.assertTrue(v.waterfalls,v.info.text());key=next(iter(v.waterfalls));t,h,z=v.waterfalls[key]
         self.assertAlmostEqual(h[np.argmax(z[0])],1000,delta=50);self.assertEqual(z.shape,(len(t),len(h)))

@@ -120,6 +120,8 @@ class PlotReview(QtWidgets.QDialog):
         p=pg.PlotWidget(background="#192739" if self.owner.dark else "w");p.setTitle(title);p.setLabel("bottom","Frequency",units="Hz");p.setLabel("left","Time",units="s")
         im=pg.ImageItem(z,axisOrder="row-major");df=h[1]-h[0];dt=t[1]-t[0] if len(t)>1 else 1.
         im.setRect(QtCore.QRectF(h[0]-df/2,t[0]-dt/2,df*len(h),dt*len(t)));im.setLookupTable(pg.colormap.get("viridis").getLookupTable());p.addItem(im);p.autoRange()
+        levels=(float(np.min(z)),float(np.max(z)));levels=(levels[0],levels[1] if levels[1]>levels[0] else levels[0]+1)
+        color=pg.ColorBarItem(values=levels,colorMap=pg.colormap.get("viridis"),label="dB re 1 unit²/bin",interactive=False);color.setImageItem(im,insert_in=p.plotItem)
         self.waterfalls[title]=(t,h,z);self.register_plot(title,p,[]);return title
     def select(self,title):
         if title in self.plots:self.tabs.setCurrentWidget(self.plots[title])
@@ -174,6 +176,8 @@ class PlotReview(QtWidgets.QDialog):
         dialog=QtWidgets.QDialog(self);dialog.setWindowTitle("Tiled review");dialog.resize(1100,800);outer=QtWidgets.QVBoxLayout(dialog);scroll=QtWidgets.QScrollArea();scroll.setWidgetResizable(True);outer.addWidget(scroll);body=QtWidgets.QWidget();grid=QtWidgets.QGridLayout(body);scroll.setWidget(body)
         for i,(title,rows) in enumerate(self.series.items()):
             p=pg.PlotWidget(background="#192739" if self.owner.dark else "w");p.setMinimumHeight(240);p.setTitle(title);p.addLegend();p.showGrid(x=True,y=True)
+            if title in self.waterfalls:
+                t,h,z=self.waterfalls[title];df=h[1]-h[0];dt=t[1]-t[0] if len(t)>1 else 1.;im=pg.ImageItem(z,axisOrder="row-major");im.setRect(QtCore.QRectF(h[0]-df/2,t[0]-dt/2,df*len(h),dt*len(t)));im.setLookupTable(pg.colormap.get("viridis").getLookupTable());p.addItem(im);p.setLabel("bottom","Frequency",units="Hz");p.setLabel("left","Time",units="s")
             for j,(name,x,y) in enumerate(rows):p.plot(x,y,name=name,pen=pg.intColor(j,max(1,len(rows))))
             grid.addWidget(p,i//2,i%2)
         self.tile_windows.append(dialog);dialog.finished.connect(lambda:self.tile_windows.remove(dialog) if dialog in self.tile_windows else None);dialog.show()

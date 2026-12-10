@@ -113,3 +113,5 @@ Part 3 software diagnostics follow-up: last-block signal/clipping/flatline/nonfi
 UFF 58B fix: pyUFF 2.5.8 binary overwrite path truncates its own output. Write using append mode in a new temporary file, validate read-back of datasets and numeric values, then atomically replace destination. Windows roundtrip regression pending.
 
 Offline review fixes requested on e63d088: dedicated math cutoff controls and complex processed-series math, RMS/min/max per frequency bin plus band RMS, recorded waterfall PDF, batch swept sine PDF/print, cursor and offline-only plot selection. New Windows regression pending. No merge or endurance run.
+
+Review regression follow-up: wait for enabled Manual Trigger UI in Part 1 test (Run 99 had an ARMED/status-control timing race). Recorded waterfall includes calibrated dB legend and tiled image support; processed series remain available across analyses, including previous complex results. Final Windows CI pending.
