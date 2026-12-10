@@ -43,74 +43,47 @@ class Receiver(QtCore.QThread):
                 try:self.sock.shutdown(socket.SHUT_RDWR)
                 except OSError:pass
     def run(self):
+        from acquisition_pipeline import Pipeline
+        self.pipeline=Pipeline(self);self.pipeline.start()
         try:
-            lib=load_dll(self.dll);continuity=Continuity()
-            with socket.create_connection((self.host,self.port),timeout=3) as s:
-                with self.guard:self.sock=s
-                s.settimeout(3)
-                f=receive(s);continuity.check(f);c,b=f.data.shape
-                self.online.emit(c,f.fs,b)
-                hop=max((self.n+9)//10,round(self.n*(100-self.overlap)/100))
-                with ExitStack() as stack:
-                    mode=self.settings.get("analysis","Live / FFT")
-                    ref=self.settings.get("reference",0)
-                    if mode!="Live / FFT" and ref>=c:raise ValueError("Selected reference / event channel is not available")
-                    engine=stack.enter_context(MultiEngine(lib,c,f.fs,self.n,hop=hop,max_block=b,window=self.window,averages=self.averages,mode=self.mode,reference=ref if mode=="Random / FRF" and self.mode!=2 else None))
-                    sine=stack.enter_context(Sine(lib,c,f.fs,b,ref,*self.settings["sine"])) if mode=="Swept sine" else None
-                    shock=stack.enter_context(Shock(lib,f.fs,b,ref,*self.settings["shock"])) if mode=="Transient / SRS" else None
-                    gains=np.ones((c,1),np.float32);offsets=np.zeros((c,1),np.float32)
-                    if self.calibration:
-                        gains[:,0]=[v[0] for v in self.calibration[:c]];offsets[:,0]=[v[1] for v in self.calibration[:c]]
-                    count=0;start=time.monotonic()
-                    while not self.stop_flag.is_set():
-                        raw=f
-                        if f.trigger!=NO_TRIGGER:
-                            self.trigger=f.trigger
-                            self.events.append((f.run,f.trigger,f.trigger/f.fs))
-                            if len(self.events)>1000:self.events.pop(0)
-                        if np.any(gains!=1) or np.any(offsets!=0):
-                            f=Frame(f.run,f.seq,f.first,f.trigger,f.fs,f.flags,np.ascontiguousarray(f.data*gains+offsets,dtype=np.float32))
-                        manual=False
-                        while True:
-                            try:command,value=self.commands.get_nowait()
-                            except queue.Empty:break
-                            try:
-                                if command=="arm":
-                                    if self.capture and self.capture.state in ("ARMED","CAPTURING"):raise ValueError("Event already active")
-                                    self.capture=EventCapture(c=c,fs=f.fs,**value);self.capture_status=self.capture.status()
-                                elif command=="fire":manual=True
-                                elif command=="cancel" and self.capture:self.capture.cancel();self.capture_status=self.capture.status()
-                            except (ValueError,OSError) as exc:self.capture_status=("FAULT",0,0,str(exc))
-                        if self.capture and self.capture.state in ("ARMED","CAPTURING"):
-                            try:
-                                event=self.capture.feed(raw,f.data,manual)
-                                self.capture_status=self.capture.status()
-                                if event is not None:
-                                    self.trigger=event;self.events.append((f.run,event,event/f.fs));self.events=self.events[-1000:]
-                                    if shock:f=Frame(f.run,f.seq,f.first,event,f.fs,f.flags|1,f.data)
-                            except Exception as exc:
-                                try:self.capture.fail(str(exc))
-                                except OSError:pass
-                                self.capture_status=self.capture.status();self.failure.emit(str(exc))
+            lib=load_dll(self.dll);mode=self.settings.get("analysis","Live / FFT");ref=self.settings.get("reference",0)
+            start=time.monotonic();expected=None;count=0;stack=ExitStack()
+            try:
+                while not self.pipeline.writer_done.is_set() or not self.pipeline.analysis.empty():
+                    try:f=self.pipeline.analysis.get(timeout=.1)
+                    except queue.Empty:continue
+                    c,b=f.data.shape
+                    try:
+                        if expected!=f.first:
+                            stack.close();stack=ExitStack();count=0
+                            if mode!="Live / FFT" and ref>=c:raise ValueError("Selected reference / event channel unavailable")
+                            hop=max((self.n+9)//10,round(self.n*(100-self.overlap)/100))
+                            engine=stack.enter_context(MultiEngine(lib,c,f.fs,self.n,hop=hop,max_block=b,window=self.window,averages=self.averages,mode=self.mode,reference=ref if mode=="Random / FRF" and self.mode!=2 else None))
+                            sine=stack.enter_context(Sine(lib,c,f.fs,b,ref,*self.settings["sine"])) if mode=="Swept sine" else None
+                            shock=stack.enter_context(Shock(lib,f.fs,b,ref,*self.settings["shock"])) if mode=="Transient / SRS" else None
+                        expected=f.first+b
                         if not engine.submit(f.first,f.data):raise RuntimeError("DSP queue full")
                         count+=1;r=engine.wait(count,3.)
-                        if r["info"].stream.next_sample!=f.first+b or r["info"].stream.invalid_blocks:raise RuntimeError("DSP sample continuity failure")
+                        if r["info"].stream.next_sample!=expected or r["info"].stream.invalid_blocks:raise RuntimeError("DSP sample continuity failure")
                         if mode=="Random / FRF":r["cross"]=engine.cross_snapshot() if self.mode!=2 else None
                         if sine:
                             r["sine"]=sine.process(f)
                             if self.capture:self.capture.store_sine(r["sine"])
                         if shock:r["shock"]=shock.process(f)
-                        r["events"]=tuple(self.events)
-                        self.latest.put((f,r,self.trigger,count,time.monotonic()-start))
-                        f=receive(s);continuity.check(f)
+                        r["events"]=tuple(self.events);r["analysis_skipped"]=self.pipeline.skipped
+                        self.latest.put((f,r,self.trigger,self.pipeline.committed,time.monotonic()-start));self.pipeline.analysis_failure=""
+                    except Exception as exc:
+                        self.pipeline.analysis_failure=str(exc);expected=None
+                        # DSP failure must not terminate or block the recorder.
+                        time.sleep(.01)
+            finally:stack.close()
         except Exception as exc:
-            if not self.stop_flag.is_set():self.failure.emit(str(exc))
+            self.pipeline.analysis_failure=str(exc)
+            while not self.pipeline.writer_done.wait(.1):pass
         finally:
-            if self.capture and self.capture.state in ("ARMED","CAPTURING"):
-                try:self.capture.cancel("Source stopped or disconnected")
-                except OSError as exc:self.failure.emit(str(exc))
-                self.capture_status=self.capture.status()
-            with self.guard:self.sock=None
+            self.pipeline.join()
+            if self.pipeline.failure and not self.stop_flag.is_set():self.failure.emit(self.pipeline.failure)
+
 class Dashboard(QtWidgets.QMainWindow):
     PAGES=["Live monitor","Random / FRF","Swept sine","Transient / SRS","Acquisition setup","Channel setup","Diagnostics"]
     COLORS=["#1476b8","#da7937","#16937c","#9b60b4"]
@@ -481,8 +454,8 @@ class Dashboard(QtWidgets.QMainWindow):
         if decimals:s.setDecimals(decimals)
         s.setValue(value);return s
     def make_setup(self):
-        l=self.page(scroll=True);g=QtWidgets.QGroupBox("Source connection");form=QtWidgets.QFormLayout(g);self.host=QtWidgets.QLineEdit("127.0.0.1");self.port=self.spin(1,65535,5501)
-        form.addRow("Transport",QtWidgets.QLabel("TCP • VIB1 Float32"));form.addRow("Simulator IP",self.host);form.addRow("Port",self.port);l.addWidget(g)
+        l=self.page(scroll=True);g=QtWidgets.QGroupBox("Source connection");form=QtWidgets.QFormLayout(g);self.host=QtWidgets.QLineEdit("127.0.0.1");self.port=self.spin(1,65535,5501);self.reliable=QtWidgets.QCheckBox("Acknowledged TCP replay (matching sender required)")
+        form.addRow("Transport",QtWidgets.QLabel("TCP • VIB1 Float32"));form.addRow("Simulator IP",self.host);form.addRow("Port",self.port);form.addRow("Reliable TCP",self.reliable);l.addWidget(g)
         g=QtWidgets.QGroupBox("Analysis configuration");f=QtWidgets.QFormLayout(g);self.analysis=QtWidgets.QComboBox();self.analysis.addItems(["Live / FFT","Random / FRF","Swept sine","Transient / SRS"])
         self.fft=QtWidgets.QComboBox();self.fft.addItems(["512","1024","2048","4096","8192","16384","32768"]);self.fft.setCurrentText("2048");self.fft.setEditable(True);self.fft.setToolTip("Even FFT length 200–32768 (100–16384 spectral lines)")
         self.overlap=self.spin(0,90,0);self.overlap.setSuffix(" %");self.window=QtWidgets.QComboBox();self.window.addItems(["Rectangular","Hann","Blackman","Exponential","Kaiser"]);self.window.setCurrentIndex(1)
@@ -495,18 +468,18 @@ class Dashboard(QtWidgets.QMainWindow):
         self.shock_group=QtWidgets.QGroupBox("Transient capture / SRS");sh=QtWidgets.QFormLayout(self.shock_group);self.damping=self.spin(1,99,5,1);self.shock_lo=self.spin(1,19999,100,1);self.shock_hi=self.spin(2,20000,10000,1);self.div=QtWidgets.QComboBox();self.div.addItems(["1","3","6","12","24"]);self.div.setCurrentText("6");self.duration=self.spin(.05,60,.2,2);self.shock_lp=self.spin(0,100000,0,1);self.shock_hp=self.spin(0,100000,0,1);self.shock_dc=QtWidgets.QCheckBox();self.shock_trend=QtWidgets.QCheckBox()
         for k,v in [("Damping (%)",self.damping),("Min frequency (Hz)",self.shock_lo),("Max frequency (Hz)",self.shock_hi),("Bands per octave",self.div),("Post-trigger seconds",self.duration),("Low-pass Hz (0 off)",self.shock_lp),("Band-pass lower Hz (0 off)",self.shock_hp),("Remove DC",self.shock_dc),("Remove linear trend",self.shock_trend)]:sh.addRow(k,v)
         row.addWidget(self.shock_group,1);self.make_event_setup(l);l.addStretch()
-        self.setup_controls=[self.host,self.port,self.analysis,self.fft,self.overlap,self.window,self.avg,self.mode,self.reference,self.sine_lo,self.sine_hi,self.sine_band,self.sine_band_mode,self.damping,self.shock_lo,self.shock_hi,self.div,self.duration,self.shock_lp,self.shock_hp,self.shock_dc,self.shock_trend]
+        self.setup_controls=[self.host,self.port,self.reliable,self.analysis,self.fft,self.overlap,self.window,self.avg,self.mode,self.reference,self.sine_lo,self.sine_hi,self.sine_band,self.sine_band_mode,self.damping,self.shock_lo,self.shock_hi,self.div,self.duration,self.shock_lp,self.shock_hp,self.shock_dc,self.shock_trend]
         self.mode_changed(self.analysis.currentText())
     def make_event_setup(self,l):
         g=QtWidgets.QGroupBox("Pre-test verification and recording");f=QtWidgets.QFormLayout(g)
         self.event_folder=QtWidgets.QLineEdit(str(pathlib.Path.home()/"VibrationCaptures"));browse=QtWidgets.QPushButton("Browse…");row=QtWidgets.QHBoxLayout();row.addWidget(self.event_folder,1);row.addWidget(browse);f.addRow("Recording folder",row)
-        browse.clicked.connect(self.browse_event);self.event_seconds=self.spin(.05,86400,600,2);self.event_mode=QtWidgets.QComboBox();self.event_mode.addItems(["Manual","Positive","Negative","Transient"]);self.event_channel=self.spin(1,160,1);self.event_threshold=self.spin(-1000000,1000000,5,3)
+        browse.clicked.connect(self.browse_event);self.event_storage=QtWidgets.QComboBox();self.event_storage.addItems(["TDMS engineering","Raw voltage"]);f.addRow("Recording format",self.event_storage);self.event_seconds=self.spin(.05,86400,600,2);self.event_mode=QtWidgets.QComboBox();self.event_mode.addItems(["Manual","Positive","Negative","Transient"]);self.event_channel=self.spin(1,160,1);self.event_threshold=self.spin(-1000000,1000000,5,3)
         for k,v in [("Recording duration (s)",self.event_seconds),("Trigger mode",self.event_mode),("Trigger channel",self.event_channel),("Threshold (engineering units)",self.event_threshold)]:f.addRow(k,v)
-        hint=QtWidgets.QLabel("Connect for preview of all source channels. Enable recording channels in Channel setup. Arm, then F6 or mouse for manual; threshold modes wait for a crossing. Raw voltage is streamed to disk with channel setup; allow sufficient free space.");hint.setWordWrap(True);f.addRow(hint)
+        hint=QtWidgets.QLabel("Connect for preview of all source channels. Enable recording channels in Channel setup. Arm, then F6 or mouse for manual; threshold modes wait for a crossing. TDMS engineering data or raw voltage is streamed to disk with channel setup; allow sufficient free space.");hint.setWordWrap(True);f.addRow(hint)
         row=QtWidgets.QHBoxLayout();self.verify_btn=QtWidgets.QPushButton("Verify all channels");self.arm_btn=QtWidgets.QPushButton("Arm recording");self.fire_btn=QtWidgets.QPushButton("Trigger (F6)");self.cancel_btn=QtWidgets.QPushButton("Stop recording")
         for b in (self.verify_btn,self.arm_btn,self.fire_btn,self.cancel_btn):row.addWidget(b)
-        f.addRow(row);self.event_status=QtWidgets.QLabel("PREVIEW");self.event_size=QtWidgets.QLabel("—");f.addRow("Estimated raw data",self.event_size);self.event_status.setWordWrap(True);f.addRow("Status",self.event_status);l.addWidget(g)
-        self.event_fields=[self.event_folder,browse,self.event_seconds,self.event_mode,self.event_channel,self.event_threshold]
+        f.addRow(row);self.event_status=QtWidgets.QLabel("PREVIEW");self.event_size=QtWidgets.QLabel("—");f.addRow("Estimated waveform data",self.event_size);self.event_status.setWordWrap(True);f.addRow("Status",self.event_status);l.addWidget(g)
+        self.event_fields=[self.event_folder,browse,self.event_storage,self.event_seconds,self.event_mode,self.event_channel,self.event_threshold]
         self.verify_btn.clicked.connect(self.verify_all);self.arm_btn.clicked.connect(self.arm_event);self.fire_btn.clicked.connect(self.fire_event);self.cancel_btn.clicked.connect(self.cancel_event)
     def browse_event(self):
         p=QtWidgets.QFileDialog.getExistingDirectory(self,"Event folder",self.event_folder.text())
@@ -520,7 +493,7 @@ class Dashboard(QtWidgets.QMainWindow):
             rows=self.channel_rows();ch=self.event_channel.value()-1
             if ch>=self.frame[0].data.shape[0] or rows[ch][6]!="1":raise ValueError("Trigger channel must be available and enabled")
             if not self.event_folder.text().strip():raise ValueError("Select an event folder")
-            self.worker.capture_command("arm",dict(rows=rows,folder=self.event_folder.text(),seconds=self.event_seconds.value(),mode=self.event_mode.currentText(),channel=ch,threshold=self.event_threshold.value()))
+            self.worker.capture_command("arm",dict(rows=rows,folder=self.event_folder.text(),seconds=self.event_seconds.value(),mode=self.event_mode.currentText(),channel=ch,threshold=self.event_threshold.value(),storage=self.event_storage.currentText()))
             self.arm_btn.setEnabled(False)
         except (ValueError,queue.Full) as exc:self.note.setText(str(exc))
     def fire_event(self):
@@ -572,6 +545,7 @@ class Dashboard(QtWidgets.QMainWindow):
         l=self.page();g=QtWidgets.QGroupBox("Stream health");f=QtWidgets.QFormLayout(g);self.diag={}
         for k in ("Run","Sequence","First sample","Next sample","DSP blocks","Missing samples","Invalid blocks","Display frames replaced","Observed payload rate","Current analysis"):
             lab=QtWidgets.QLabel("—");f.addRow(k,lab);self.diag[k]=lab
+        self.transport_health=QtWidgets.QLabel("—");self.transport_health.setWordWrap(True);f.addRow("Receive / writer / analysis",self.transport_health)
         l.addWidget(g);g=QtWidgets.QGroupBox("Simulator trigger history (latest 1,000 events)");gl=QtWidgets.QVBoxLayout(g);self.event_table=self.table_widget(["Run","Sample index","Time (s)"]);gl.addWidget(self.event_table);l.addWidget(g,1)
     def buttons(self,running):
         self.connect_btn.setEnabled(not running);self.disconnect_btn.setEnabled(running)
@@ -584,7 +558,7 @@ class Dashboard(QtWidgets.QMainWindow):
     def connect_source(self):
         if self.worker and self.worker.isRunning():return
         try:
-            rows=self.channel_rows();settings={"analysis":self.analysis.currentText(),"reference":self.reference.value()-1,"sine":(self.sine_lo.value(),self.sine_hi.value(),self.sine_band.value(),self.sine_band_mode.currentIndex()),"shock":(self.damping.value()/100,self.shock_lo.value(),self.shock_hi.value(),int(self.div.currentText()),self.duration.value(),self.shock_lp.value(),self.shock_hp.value(),self.shock_dc.isChecked(),self.shock_trend.isChecked())}
+            rows=self.channel_rows();settings={"reliable":self.reliable.isChecked(),"analysis":self.analysis.currentText(),"reference":self.reference.value()-1,"sine":(self.sine_lo.value(),self.sine_hi.value(),self.sine_band.value(),self.sine_band_mode.currentIndex()),"shock":(self.damping.value()/100,self.shock_lo.value(),self.shock_hi.value(),int(self.div.currentText()),self.duration.value(),self.shock_lp.value(),self.shock_hp.value(),self.shock_dc.isChecked(),self.shock_trend.isChecked())}
             fft=int(self.fft.currentText())
             if not 200<=fft<=32768 or fft%2:raise ValueError("FFT length must be even, 200–32768")
             if settings["analysis"]=="Swept sine" and self.sine_lo.value()>=self.sine_hi.value():raise ValueError("Sine frequency range is invalid")
@@ -638,6 +612,9 @@ class Dashboard(QtWidgets.QMainWindow):
     def tick(self):
         self.update_event()
         if not self.worker:return
+        pipeline=getattr(self.worker,"pipeline",None)
+        if pipeline:
+            self.transport_health.setText(f"Received {pipeline.received:,} | writer accepted {pipeline.committed:,} | analysis skipped {pipeline.skipped:,} | reconnects {pipeline.reconnects} | "+(pipeline.failure or pipeline.analysis_failure or "Healthy"))
         value=self.worker.latest.take()
         if value is not None:self.frame=value
         if self.frame is None:return

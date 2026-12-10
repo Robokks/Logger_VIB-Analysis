@@ -10,7 +10,7 @@ class RunReview(PlotReview):
         self.channel=QtWidgets.QComboBox();self.channel.setEditable(True);self.channel.addItems([f"CH{i+1:03d}" for i in range(160)])
         self.start=QtWidgets.QDoubleSpinBox();self.start.setRange(0,86400);self.seconds=QtWidgets.QDoubleSpinBox();self.seconds.setRange(.001,30);self.seconds.setDecimals(3);self.seconds.setValue(1)
         for label,widget in [("Channel",self.channel),("Start s",self.start),("Length s",self.seconds)]:bar.addWidget(QtWidgets.QLabel(label));bar.addWidget(widget)
-        for label,fn in [("Add recorded run",self.add_run),("Compare",self.compare),("Import UFF",self.uff),("Export data",self.export_data)]:
+        for label,fn in [("Add recorded run",self.add_run),("Add TDMS",self.add_tdms),("Compare",self.compare),("Import UFF",self.uff),("Export data",self.export_data)]:
             b=QtWidgets.QPushButton(label);b.clicked.connect(fn);bar.addWidget(b)
         self.all_channels=QtWidgets.QCheckBox("All captured channels");bar.addWidget(self.all_channels)
         batch=QtWidgets.QPushButton("Recorded batch time + FFT…");batch.clicked.connect(self.recorded_batch);bar.addWidget(batch)
@@ -21,6 +21,12 @@ class RunReview(PlotReview):
         if p:
             try:
                 r=Run(p);self.runs.append(r);self.info.setText(f"{len(self.runs)} runs loaded | {r.state} | {r.count} complete rows | trailing bytes {r.trailing}")
+            except Exception as e:self.fail(e)
+    def add_tdms(self):
+        p,_=QtWidgets.QFileDialog.getOpenFileName(self,"Recorded TDMS","","TDMS (*.tdms)")
+        if p:
+            try:
+                r=Run(p);self.runs.append(r);self.info.setText(f"{len(self.runs)} runs loaded | {r.state} | {r.count} committed rows")
             except Exception as e:self.fail(e)
     def recorded_batch(self):
         if not self.runs:self.fail("Add a recorded run first");return
