@@ -108,7 +108,7 @@ class OfflineReview(RunReview):
         try:
             if not self.runs:raise ValueError("Select recorded runs")
             for r in self.runs:
-                x,y=r.extract(self.channel.currentText(),round(self.start.value()*r.fs),min(2_000_000,max(2,round(self.seconds.value()*r.fs))))
+                start,n=r.selection(self.start.value(),self.seconds.value());x,y=r.extract_range(self.channel.currentText(),start,n)
                 if self.use_derived.isChecked():
                     if self.derived is None or self.derived[0]!=r.path or np.iscomplexobj(self.derived[2]):raise ValueError("Select real derived signal from this run")
                     y=self.derived[2]
@@ -143,7 +143,7 @@ class OfflineReview(RunReview):
             if not self.runs:raise ValueError("Select recorded runs")
             from offline_sine import prepare_wave
             for r in self.runs:
-                start=round(self.start.value()*r.fs);_,y=r.extract(self.channel.currentText(),start,min(2_000_000,max(1,round(self.seconds.value()*r.fs))))
+                start,n=r.selection(self.start.value(),self.seconds.value());_,y=r.extract_range(self.channel.currentText(),start,n)
                 z,fs=prepare_wave(y[None,:],r.fs,self.target.value(),self.lp.value())
                 t,h,a=waterfall_data(z[0],fs,2*int(self.lines.value()),self.overlap.value(),self.random_window.currentIndex(),start/r.fs);self.add_waterfall(r.path.name+" Recorded waterfall (dB re 1 unit²/bin)",t,h,a)
             self.info.setText("Recorded waterfall ready; use Print/PDF selected or all. Up to 256 evenly spaced FFT windows.")
@@ -151,8 +151,8 @@ class OfflineReview(RunReview):
     def number(self,lo,hi,v):
         n=QtWidgets.QDoubleSpinBox();n.setRange(lo,hi);n.setDecimals(2);n.setValue(v);return n
     def wave_pair(self,r,derived=True):
-        start=round(self.start.value()*r.fs);count=min(2_000_000,max(1,round(self.seconds.value()*r.fs)))
-        _,ref=r.extract(self.ref.currentText(),start,count);_,out=r.extract(self.channel.currentText(),start,count)
+        start,count=r.selection(self.start.value(),self.seconds.value(),2)
+        _,ref=r.extract_range(self.ref.currentText(),start,count);_,out=r.extract_range(self.channel.currentText(),start,count)
         if derived and self.use_derived.isChecked():
             if self.derived is None or self.derived[0]!=r.path:raise ValueError('Derived data belongs to a different run')
             out=self.derived[2]
@@ -177,8 +177,8 @@ class OfflineReview(RunReview):
             results=[]
             for r in self.runs:
                 if ch not in r.ids:continue
-                start=round(self.start.value()*r.fs);n=min(2_000_000,max(1,round(self.seconds.value()*r.fs)))
-                _,ref=r.extract(self.ref.currentText(),start,n);_,out=r.extract(ch,start,n)
+                start,n=r.selection(self.start.value(),self.seconds.value(),2)
+                _,ref=r.extract_range(self.ref.currentText(),start,n);_,out=r.extract_range(ch,start,n)
                 results.append(sine_result(np.stack([ref,out]),r.fs,self.lo_s.value(),self.hi_s.value(),self.band.value(),self.bandmode.currentIndex(),self.target.value(),self.lp.value(),self.owner.dll))
             f,a=concat_sine(results);yield ch+f" — {len(results)} recorded runs",f,a[:,1]
     def sine_batch(self,pdf=True,path=None):
