@@ -28,8 +28,9 @@ class Run:
                         chunk=src.read(min(1024*1024,remaining))
                         if not chunk:raise OSError("TDMS truncated before committed checkpoint")
                         dst.write(chunk);remaining-=len(chunk)
-            with TdmsFile.open(self.tdms_path) as f:
-                lengths=[len(f["Waveforms"][ch]) for ch in self.ids]
+            self._tdms_reader=TdmsFile.open(self.tdms_path)
+            self._tdms_channels={ch:self._tdms_reader["Waveforms"][ch] for ch in self.ids}
+            lengths=[len(c) for c in self._tdms_channels.values()]
             if any(n<self.checkpoint_count for n in lengths):raise ValueError("TDMS data shorter than durable checkpoint")
             self.count=self.checkpoint_count;self.data=None
             if self.count<1:raise ValueError("No committed TDMS samples")
@@ -42,6 +43,8 @@ class Run:
         if self.count<1:raise ValueError("No complete sample rows")
         self.data=np.memmap(p,dtype="<f4",mode="r",shape=(self.count,len(self.ids)))
     def close(self):
+        reader=getattr(self,"_tdms_reader",None)
+        if reader is not None:reader.close();self._tdms_reader=None;self._tdms_channels={}
         recovery=getattr(self,"recovery",None)
         if recovery is not None:recovery.cleanup();self.recovery=None
         data=getattr(self,"data",None)
@@ -50,12 +53,24 @@ class Run:
     def __del__(self):
         try:self.close()
         except Exception:pass
+    def selection(self,start_seconds,seconds,channels=1,max_values=8_000_000):
+        start=round(start_seconds*self.fs);count=round(seconds*self.fs)
+        if start<0 or count<1 or start+count>self.count:raise ValueError(f"Requested {seconds:g} s from {start_seconds:g} s exceeds available recorded duration {self.count/self.fs:g} s")
+        if count*channels>max_values:raise ValueError(f"Selection {count:,} samples/channel × {channels} exceeds {max_values:,} sample-value memory limit. Shorten interval or use streaming recorded batch report.")
+        return start,count
+    def extract_range(self,channel,start,count,engineering=True):
+        if count<1 or start<0 or start+count>self.count:raise ValueError("Requested sample range exceeds recording")
+        if count>8_000_000:raise ValueError("Selection exceeds 8 million samples; use streaming recorded batch report")
+        y=np.empty(count,dtype=np.float64)
+        for i in range(0,count,2_000_000):
+            n=min(2_000_000,count-i);_,q=self.extract(channel,start+i,n,engineering);y[i:i+n]=q
+        return np.arange(start,start+count)/self.fs,y
     def extract(self,channel,start=0,count=102400,engineering=True):
         if channel not in self.ids or start<0 or count<1 or count>2_000_000 or start>=self.count:raise ValueError("Invalid channel or range (max 2M samples per selection)")
         if self.tdms:
             if not engineering:raise ValueError("TDMS contains engineering units only")
-            from nptdms import TdmsFile
-            with TdmsFile.open(self.tdms_path) as f:y=np.asarray(f["Waveforms"][channel][start:min(self.count,start+count)],dtype=np.float64)
+            if self._tdms_reader is None:raise ValueError("Recording is closed")
+            y=np.asarray(self._tdms_channels[channel][start:min(self.count,start+count)],dtype=np.float64)
             return np.arange(start,start+len(y))/self.fs,y
         y=np.array(self.data[start:min(self.count,start+count),self.ids.index(channel)],dtype=np.float64)
         r=self.rows[channel]
