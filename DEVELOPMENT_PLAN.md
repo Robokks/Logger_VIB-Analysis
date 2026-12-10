@@ -70,3 +70,6 @@ Each phase is implemented on its own branch, built, tested, reviewed and recorde
 ## Release conventions
 
 Versioned C ABI; additive exports rather than silently changing existing signatures. Publish the Windows x64 DLL with headers and Python test scripts from passing CI. Use an explicit configuration ID and version, fixed-width C types and clear memory ownership. Record dependencies and lockfile for reproducibility; preserve source and algorithm references. Never report build success based only on a commit or an uncompleted workflow.
+
+## Follow-on workstation GUI — TCP simulation
+Separate Windows TCP simulator and live PySide6 dashboard on feature/python-live-dashboard. VIB1 binary protocol with CRC and continuity checks, real DLL FFT/PSD and statistics, simulated trigger events, channel selector, plotting and CSV snapshots. Windows actual DLL loopback and Qt widget tests pending CI. Native LabVIEW Network Streams and PXI/24h hardware qualification remain NOT RUN; see rust/docs/TCP_DASHBOARD.md.
