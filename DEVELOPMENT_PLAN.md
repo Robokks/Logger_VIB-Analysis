@@ -107,3 +107,5 @@ Display/report follow-up: batch FFT/time snapshots for all checked live channels
 Live-mode follow-up: source simulator rate selection 25.6/51.2/102.4/204.8 kS/s, random product selector, and tracked sine response CSV alongside active raw recording. No NI rate control, lossless hardware throughput or live shock preprocessing claim. Windows tests pending.
 
 Live transient follow-up: selectable SRS components, tolerance overlays, optional post-event preprocessing (LP/BP/DC/trend; final SRS after event), duration up to 60s. Peak hold supports live amplitude/PSD without cross estimates; FFT entry validated. UFF required axis metadata corrected, independent new suites run after earlier test failures without suppressing the failing status. New Windows tests pending.
+
+Part 3 software diagnostics follow-up: last-block signal/clipping/flatline/nonfinite checks, explicit operator-defined group capture isolation, setup file flush before raw recording, uncheckpointed row count and short abrupt-process-exit recovery test. Physical module isolation, NI self-test/calibration and sudden electrical power-off remain unverified.

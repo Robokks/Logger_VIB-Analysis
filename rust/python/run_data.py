@@ -12,7 +12,7 @@ class Run:
         if not 1<=len(self.ids)<=160 or len(set(self.ids))!=len(self.ids) or any(i not in self.rows for i in self.ids) or not np.isfinite(self.fs) or self.fs<=0:raise ValueError("Invalid capture metadata")
         p=self.path/"voltage.f32";size=p.stat().st_size;stride=4*len(self.ids)
         self.count=size//stride;self.trailing=size%stride
-        self.state=self.meta["state"]
+        self.state=self.meta["state"];self.checkpoint_count=int(self.meta["samples_per_channel"]);self.uncheckpointed=max(0,self.count-self.checkpoint_count)
         if self.state=="COMPLETE" and (self.trailing or self.count!=self.meta["samples_per_channel"]):raise ValueError("Complete recording size mismatch")
         if self.count<1:raise ValueError("No complete sample rows")
         self.data=np.memmap(p,dtype="<f4",mode="r",shape=(self.count,len(self.ids)))
@@ -49,6 +49,23 @@ def import_uff(path):
     if pathlib.Path(path).stat().st_size>256*1024**2:raise ValueError("UFF file exceeds 256 MiB import limit")
     u=pyuff.UFF(str(path));sets=u.read_sets();sets=[sets] if isinstance(sets,dict) else sets
     return [(str(d.get("id1","UFF channel")),np.asarray(d["x"]),np.asarray(d["data"]),str(d.get("ordinate_axis_units_lab",""))) for d in sets if d.get("type")==58]
+def isolate_rows(rows,ids):
+    from acquisition_part1 import validate
+    rows=validate(rows);ids=set(ids)
+    if not ids or not ids.issubset({r[0] for r in rows}):raise ValueError("Invalid channel isolation selection")
+    for row in rows:
+        if row[0] in ids:row[6]="0"
+    return rows
+def diagnose(data,limit,flat_threshold):
+    x=np.asarray(data,dtype=np.float64)
+    if x.ndim!=2 or x.shape[1]<2 or not 0<limit or flat_threshold<0:raise ValueError("Invalid diagnostic settings")
+    result=[]
+    for row in x:
+        if not np.isfinite(row).all():result.append(("NONFINITE",float("nan"),float("nan")));continue
+        rms=float(np.sqrt(np.mean(row*row)));span=float(np.ptp(row))
+        status="CLIPPING SUSPECT" if np.max(np.abs(row))>=limit else "FLATLINE SUSPECT" if span<=flat_threshold else "SIGNAL PRESENT"
+        result.append((status,rms,span))
+    return result
 def calibrate_row(row,voltage,expected,tolerance):
     r=list(row);voltage=float(voltage);expected=float(expected);tolerance=float(tolerance)
     if not all(np.isfinite([voltage,expected,tolerance])) or tolerance<0:raise ValueError("Invalid reference")

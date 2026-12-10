@@ -2,7 +2,7 @@ import pathlib,sys,tempfile,unittest,json
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]/"python"))
 import numpy as np
 from acquisition_part1 import defaults,save
-from run_data import Run,export_series,import_uff,calibrate_row
+from run_data import Run,export_series,import_uff,calibrate_row,diagnose,isolate_rows
 class RunDataTest(unittest.TestCase):
     def test_reopen_interrupted(self):
         with tempfile.TemporaryDirectory() as t:
@@ -19,6 +19,19 @@ class RunDataTest(unittest.TestCase):
                 f=p/("out."+ext);export_series(f,series);self.assertGreater(f.stat().st_size,20)
                 if ext.startswith("58"):
                     a=import_uff(f)[0];np.testing.assert_allclose(a[1],x,atol=1e-6);np.testing.assert_allclose(a[2],y,atol=1e-6)
+    def test_abrupt_process_exit(self):
+        import subprocess,os
+        with tempfile.TemporaryDirectory() as tmp:
+            script="import os,sys,numpy as np; from acquisition_part1 import EventCapture,defaults; from wave_tcp import Frame,NO_TRIGGER; e=EventCapture(defaults(),2,1000,sys.argv[1],1,'Manual',0,0); x=np.arange(200,dtype=np.float32).reshape(2,100); e.feed(Frame(1,0,0,NO_TRIGGER,1000.,0,x),x,True); os._exit(9)"
+            env=dict(os.environ);env["PYTHONPATH"]=str(pathlib.Path(__file__).resolve().parents[1]/"python")
+            proc=subprocess.run([sys.executable,"-c",script,tmp],env=env,timeout=20)
+            self.assertEqual(proc.returncode,9);r=Run(next(pathlib.Path(tmp).glob("capture_*")))
+            self.assertEqual(r.count,100);self.assertEqual(r.state,"CAPTURING");self.assertEqual(r.uncheckpointed,100)
+            np.testing.assert_array_equal(r.extract("CH002")[1],np.arange(100,200));del r
+    def test_software_diagnostics(self):
+        data=np.array([[0,0],[0,11],[0,1],[0,np.nan]])
+        self.assertEqual([r[0] for r in diagnose(data,10,.001)],["FLATLINE SUSPECT","CLIPPING SUSPECT","SIGNAL PRESENT","NONFINITE"])
+        r=isolate_rows(defaults(),["CH001","CH016"]);self.assertEqual(r[0][6],"0");self.assertEqual(r[15][6],"0");self.assertEqual(r[1][6],"1")
     def test_calibration(self):
         r,v,ok=calibrate_row(defaults()[0],1,2,.1);self.assertFalse(ok);self.assertEqual(r[6],"0")
 if __name__=="__main__":unittest.main(verbosity=2)

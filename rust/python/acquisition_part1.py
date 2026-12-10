@@ -81,7 +81,9 @@ class EventCapture:
         self.first=raw.first+start;self.run=raw.run
         p=self.folder/("capture_"+datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%S")+"_"+uuid.uuid4().hex[:10])
         p.mkdir();self.path=p
-        save(p/"channels.csv",self.rows);self.file=(p/"voltage.f32").open("xb",buffering=0)
+        save(p/"channels.csv",self.rows)
+        with (p/"channels.csv").open("r+b") as setup:setup.flush();os.fsync(setup.fileno())
+        self.file=(p/"voltage.f32").open("xb",buffering=0)
         self.state="CAPTURING";self.checkpoint()
     def feed(self,raw,engineering,manual=False):
         if self.state not in ("ARMED","CAPTURING"):return None
