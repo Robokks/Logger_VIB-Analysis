@@ -389,3 +389,5 @@ mod tests {
 
 // Versioned multichannel API, preserving the original selected-channel ABI.
 pub mod multi;
+
+pub mod sine;

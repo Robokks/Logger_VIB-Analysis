@@ -36,7 +36,7 @@ A reusable live vibration analysis library for a workstation application. Real-t
 | 13 | Python ctypes wrapper, live demo and LabVIEW Call Library Function Node integration docs/examples; Windows distribution | Python tests against built DLL, ABI sizes/alignment, lifetime, invalid inputs, repeat create/destroy, API version, install and smoke. LabVIEW hardware execution separately verified. |
 | 14 | Production qualification and release | Numerical accuracy matrix, requirements traceability, review/security, instrument front-end DSP allocation, real hardware sync/phase, trigger, recording/recovery, redundancy and network disconnect, FAT/SAT, offline installer/licensing. No production-ready claim until verified. |
 
-Each phase is implemented, built, tested, reviewed and recorded separately before the next phase. If CI fails, diagnose logs, fix and rerun. Do not mark a phase passed until the workflow and its numerical tests have succeeded. If hardware is unavailable, label the corresponding tests NOT RUN / pending.
+Each phase is implemented on its own branch, built, tested, reviewed and recorded separately before the next phase. Merge only after Windows DLL and Python regression CI passes on the exact branch head. If CI fails, diagnose logs, fix and rerun. Do not mark a phase passed until the workflow and its numerical tests have succeeded. If hardware is unavailable, label the corresponding tests NOT RUN / pending.
 
 ## Required GitHub Actions pipeline
 
@@ -54,7 +54,8 @@ Each phase is implemented, built, tested, reviewed and recorded separately befor
 - Phase 01: CI run 1 (48510943141), commit f03f1db747b81d4fee058df98ba8f41231095ee0; Windows and Linux both passed five Rust tests; artifacts produced. Actual hardware not tested.
 - Phase 02: implementation committed cd846d81138f4b9e93c36fef18ca7a6451b05d64; CI run 2 (48513270124) failed on a Rust match-arm syntax error. Fixed by commit 67813a7fa65e7bbd2baef7d8b1b509fa7903c0e2; run 3 (48514318783) passed 5 Rust and 3 Python tests on each historical platform.
 - Phase 03: reference-channel CSD, H1/H2 FRF, coherence, phase, complex spectrum and circular correlations implemented; Kaiser window added. Windows-only CI run 4 (48516059059), commit 72ab0e7ae10a109021801b5dee5708d48f485f95: 5 Rust tests and 6 Python DLL tests passed, DLL artifact 16390800354. Synthetic numerical validation only; hardware and performance pending.
-- Phases 04–14: pending implementation and qualification.
+- Phase 04: swept sine streaming estimator on branch phase/04-swept-sine. Candidate includes rolling reference tracking, fixed/percentage nominal bandwidth, amplitude, phase, RMS, transmissibility, run/gap resets and Python DLL tests. CI pending; multi-run persistence/plot concatenation and offline GUI controls remain integration work. See rust/docs/SWEPT_SINE.md.
+- Phases 05–14: pending implementation and qualification.
 - No actual PXI, LabVIEW or network stream high-rate validation has been completed. Dedicated front-end DSP, cross-chassis clock/phase, sample recovery and redundancy must be verified on the final instrumentation. Existing private logger code remains outside this public repository.
 
 ## Release conventions
