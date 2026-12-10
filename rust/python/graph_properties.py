@@ -67,13 +67,23 @@ class GraphManager(QtCore.QObject):
             for p in self.items:
                 if p.viewport() is obj:self.active=p;self.open(p);return True
         return super().eventFilter(obj,e)
-    def config(self,p):return self.settings.get(self.items[p]["key"],defaults())
+    def config(self,p):
+        z=self.items[p];s=self.settings.get(z["key"])
+        if s is not None:return s
+        s=defaults();s["legend"]=z.get("base_legend",False);return s
+    def base_labels(self,p):
+        self.items[p]["base_labels"]=[p.getAxis("bottom").labelText,p.getAxis("left").labelText]
     def forget(self,p,line):
         if p in self.items:self.items[p]["curves"].pop(line,None)
     def clear_data(self):
-        for z in self.items.values():z["curves"].clear();z["legend_sig"]=None
+        for z in self.items.values():
+            z["curves"].clear();z["legend_sig"]=None
+            for line in z["lines"]:line.hide()
+            if z["readout"] is not None:z["readout"].hide()
     def data(self,p,line,x,y,key,name="",spectrum=False,power=False,**kw):
-        z=self.items[p];z["curves"][line]={"x":np.asarray(x),"y":np.asarray(y),"key":key,"name":name or key,"spectrum":spectrum,"power":power,"kw":kw}
+        z=self.items[p];prior=z["curves"].get(line);dynamic=z["key"].startswith("Grid ") or p in (self.owner.wave,self.owner.spec)
+        base=line.opts.get("pen") if prior is None or dynamic else prior["base_pen"]
+        z["curves"][line]={"x":np.asarray(x),"y":np.asarray(y),"key":key,"name":name or key,"spectrum":spectrum,"power":power,"kw":kw,"base_pen":base}
         self.draw(p,line,z["curves"][line])
     def draw(self,p,line,r):
         s=self.config(p);a=s["plots"].get(r["key"],{});mode=s["y"]["mode"]
@@ -81,9 +91,10 @@ class GraphManager(QtCore.QObject):
         y=r["y"]
         if db:y=(10 if r["power"] else 20)*np.log10(np.maximum(y if r["power"] else np.abs(y),1e-30))
         if a:
-            pen=line.opts.get("pen");base=pg.mkPen(pen).color() if pen is not None else QtGui.QColor("#1769d2")
+            pen=r["base_pen"];base=pg.mkPen(pen).color() if pen is not None else QtGui.QColor("#1769d2")
             style={"Solid":QtCore.Qt.PenStyle.SolidLine,"Dash":QtCore.Qt.PenStyle.DashLine,"Dot":QtCore.Qt.PenStyle.DotLine,"Dash-dot":QtCore.Qt.PenStyle.DashDotLine}[a["style"]]
             line.setPen(pg.mkPen(a["color"] or base,width=a["width"],style=style))
+        elif r["base_pen"] is not None:line.setPen(r["base_pen"])
         line.setVisible(a.get("visible",True));line.setData(r["x"],y,**r["kw"])
     def refresh_all(self):
         for p in tuple(self.items):
@@ -91,15 +102,28 @@ class GraphManager(QtCore.QObject):
     def refresh(self,p,force=False):
         if p not in self.items:return
         z=self.items[p];s=self.config(p);custom=z["key"] in self.settings
-        if not custom:return
+        if not custom:
+            if not force:return
+            # A loaded layout may omit a formerly customized graph.
+            p.setTitle(z["base_title"]);self.owner.style_plot(p);p.showGrid(x=True,y=True,alpha=.16)
+            for idx,side in enumerate(("bottom","left")):
+                axis=p.getAxis(side);axis.number_format="Auto";axis.setLabel(z["base_labels"][idx]);axis.picture=None;axis.update()
+            for line,r in z["curves"].items():
+                if line in p.plotItem.listDataItems():self.draw(p,line,r)
+            for line in z["lines"]:line.hide()
+            if z["readout"] is not None:z["readout"].hide()
+            if p.plotItem.legend is not None:p.plotItem.legend.setVisible(s["legend"])
+            return
         fg="#b8cbe0" if self.owner.dark else "#42566e"
         p.setBackground(s["background"] or ("#192739" if self.owner.dark else "#ffffff"));p.showGrid(x=s["grid"],y=s["grid"],alpha=.16)
-        if s["title"]:p.setTitle(s["title"],color=fg,size="11pt")
+        p.setTitle(s["title"] or z["base_title"],color=fg,size="11pt")
         xlog=s["x"]["mode"]=="Log" or (s["x"]["mode"]=="Default" and p.plotItem.ctrl.logXCheck.isChecked());ylog=s["y"]["mode"]=="Log"
         p.setLogMode(x=xlog,y=ylog)
         for idx,(k,side,lg) in enumerate((("x","bottom",xlog),("y","left",ylog))):
             a=s[k];axis=p.getAxis(side)
-            if a["label"] or a["unit"]:axis.setLabel(text=a["label"] or axis.labelText,units=a["unit"],color=fg)
+            label=a["label"] or z["base_labels"][idx]
+            if k=="y" and a["mode"]=="dB" and not a["label"]:label="dB re 1 unit²/Hz" if any(r["power"] for r in z["curves"].values()) else "dB re 1 unit"
+            axis.setLabel(text=label,units=a["unit"],color=fg)
             if axis.number_format!=a["format"]:axis.number_format=a["format"];axis.picture=None;axis.update()
             if not a["auto"] and (not lg or a["min"]>0):
                 lo,hi=(math.log10(a["min"]),math.log10(a["max"])) if lg else (a["min"],a["max"])
@@ -143,7 +167,7 @@ class GraphManager(QtCore.QObject):
                         k=ix[np.argmax(np.abs(ys[ix]))]
                     else:k=ix[np.argmin(np.abs(xs[ix]-x))]
                     x=float(xs[k]);y=float(ys[k])
-            line.setValue(math.log10(max(x,1e-30)) if log else x);pos.append((x,y));read.append(f"C{i+1}: x={x:.5g}"+(f" y={y:.5g}" if y is not None else ""))
+            line.setValue(math.log10(max(x,1e-30)) if log else x);pos.append((x,y));read.append(f"C{i+1}: x={x:.5g}"+(f" raw y={y:.5g}" if y is not None else ""))
         if len(pos)==2:read.append(f"Δx={pos[1][0]-pos[0][0]:.5g}"+(f" Δy={pos[1][1]-pos[0][1]:.5g}" if all(v[1] is not None for v in pos) else ""))
         z["readout"].setText("   ".join(read));z["readout"].setColor("#b8cbe0" if self.owner.dark else "#42566e")
         x,y=p.viewRange();z["readout"].setPos(x[0]+.03*(x[1]-x[0]),y[1]-.03*(y[1]-y[0]));z["readout"].setVisible(bool(read))
@@ -188,7 +212,7 @@ class GraphDialog(QtWidgets.QDialog):
         l.addStretch();l=self.tab("Plots");self.rows=[]
         table=QtWidgets.QTableWidget(0,6);table.setHorizontalHeaderLabels(["Plot / channel","Visible","Name","Colour","Width","Style"]);table.horizontalHeader().setSectionResizeMode(QtWidgets.QHeaderView.ResizeMode.Stretch);l.addWidget(table)
         entries={r["key"]:r["name"] for r in self.manager.items[self.plot]["curves"].values()}
-        if self.plot in (self.manager.owner.wave,self.manager.owner.spec):
+        if self.plot in (self.manager.owner.wave,self.manager.owner.spec) or self.manager.items[self.plot]["key"].startswith("Grid "):
             for i in range(self.manager.owner.channels):entries.setdefault(f"CH{i+1:03d}",self.manager.owner.names[i])
         if not entries:entries={"plot":"Plot"}
         for k,name in entries.items():
@@ -217,4 +241,4 @@ class GraphDialog(QtWidgets.QDialog):
     def accept_changes(self):
         if self.apply_changes():self.accept()
     def reset_fields(self):
-        self.build(defaults());self.error.setText("Defaults staged. Apply or OK to restore.")
+        s=defaults();s["legend"]=self.manager.items[self.plot].get("base_legend",False);self.build(s);self.error.setText("Defaults staged. Apply or OK to restore.")

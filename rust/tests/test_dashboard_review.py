@@ -2,7 +2,7 @@
 import os,pathlib,sys,threading,time,unittest
 os.environ.setdefault("QT_QPA_PLATFORM","offscreen")
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]/"python"))
-from PySide6 import QtWidgets,QtTest,QtCore
+from PySide6 import QtWidgets,QtTest,QtCore,QtGui
 import numpy as np
 from dashboard import Dashboard
 from wave_tcp import Server
@@ -24,9 +24,11 @@ class TestDashboardReview(unittest.TestCase):
         try:
             win.show();QtTest.QTest.qWait(100)
             self.assertEqual(win.nav.count(),7)
+            font=QtGui.QFontMetrics(win.font());self.assertTrue(all(font.inFont(ch) for ch in "Vibration DAS 0123456789"),"Missing text glyphs in Windows Qt font")
+            print("Qt platform:",QtGui.QGuiApplication.platformName(),"font:",QtGui.QFontInfo(win.font()).family())
             self.assertIsNotNone(win.srs.plotItem.legend)
             self.assertTrue(win.cursor.isChecked())
-            self.assertEqual(win.range_high.value(),10000)
+            self.assertEqual(win.range_high.value(),10000);self.assertTrue(win.psd_cursor_enabled.isChecked())
             for i in range(7):
                 win.nav.setCurrentIndex(i);self.assertEqual(win.pages.currentIndex(),i)
             self.assertTrue(win.empty_items[win.frf].isVisible())

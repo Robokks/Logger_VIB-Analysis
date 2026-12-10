@@ -34,23 +34,23 @@ jobs:
       - name: Real Dashboard startup and UI review regression
         run: python tests/test_dashboard_review.py
         env:
-          QT_QPA_PLATFORM: offscreen
+          QT_QPA_PLATFORM: windows
       - name: Desktop menus and Graph Properties regression
         run: python tests/test_graph_menus.py
         env:
-          QT_QPA_PLATFORM: offscreen
+          QT_QPA_PLATFORM: windows
+      - run: python tests/test_tcp_dashboard.py
+        env:
+          QT_QPA_PLATFORM: windows
+      - run: python tests/test_workstation_ui.py
+        env:
+          QT_QPA_PLATFORM: windows
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: real-workstation-screenshots
           path: rust/ui-screenshots/*.png
           if-no-files-found: warn
-      - run: python tests/test_tcp_dashboard.py
-        env:
-          QT_QPA_PLATFORM: offscreen
-      - run: python tests/test_workstation_ui.py
-        env:
-          QT_QPA_PLATFORM: offscreen
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
