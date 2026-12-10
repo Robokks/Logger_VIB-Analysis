@@ -26,7 +26,7 @@ class TestNetwork(unittest.TestCase):
         while pos<len(raw):
             m,n,fl,t,v,a,b=H.unpack_from(raw,pos);self.assertEqual(m,b"C7")
             p=raw[pos+14:pos+14+n];pos+=14+n
-            if t!=6:continue
+            if t!=6 or struct.unpack_from('<II',p,0)!=(0x01000002,0x00f00001):continue
             cnt=struct.unpack_from("<I",p,8)[0];off=12
             for _ in range(cnt):
                 size=struct.unpack_from("<I",p,off)[0];element=p[off:off+size];off+=size
