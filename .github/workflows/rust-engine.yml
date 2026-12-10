@@ -46,6 +46,7 @@ jobs:
       - run: python tests/test_workstation_ui.py
         env:
           QT_QPA_PLATFORM: windows
+      - run: python tests/test_part7_math.py
       - run: python tests/test_part6_transient.py
       - run: python tests/test_part5_random.py
       - run: python tests/test_part4_sine.py
