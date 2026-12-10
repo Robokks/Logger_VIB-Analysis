@@ -13,6 +13,7 @@ class RunReview(PlotReview):
         for label,fn in [("Add recorded run",self.add_run),("Compare",self.compare),("Import UFF",self.uff),("Export data",self.export_data)]:
             b=QtWidgets.QPushButton(label);b.clicked.connect(fn);bar.addWidget(b)
         self.all_channels=QtWidgets.QCheckBox("All captured channels");bar.addWidget(self.all_channels)
+        batch=QtWidgets.QPushButton("Recorded batch time + FFT…");batch.clicked.connect(self.recorded_batch);self.layout().itemAt(self.layout().count()-1).layout().addWidget(batch)
         self.info=QtWidgets.QLabel("Choose a capture folder; incomplete captures are read-only and flagged.");self.info.setWordWrap(True);self.layout().insertWidget(1,self.info)
     def fail(self,e):self.info.setText(str(e))
     def add_run(self):
@@ -21,6 +22,10 @@ class RunReview(PlotReview):
             try:
                 r=Run(p);self.runs.append(r);self.info.setText(f"{len(self.runs)} runs loaded | {r.state} | {r.count} complete rows | trailing bytes {r.trailing}")
             except Exception as e:self.fail(e)
+    def recorded_batch(self):
+        if not self.runs:self.fail("Add a recorded run first");return
+        from recorded_batch import RecordedBatchDialog
+        dialog=RecordedBatchDialog(self);dialog.exec()
     def chosen_signals(self):
         data=[]
         for r in self.runs:

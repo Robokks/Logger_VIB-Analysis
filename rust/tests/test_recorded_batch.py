@@ -1,0 +1,52 @@
+"""Recorded batch report regression: native DLL, real recorded data and Qt PDF."""
+import os,sys,pathlib,tempfile,unittest
+os.environ.setdefault("QT_QPA_PLATFORM","windows")
+sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]/"python"))
+import numpy as np
+from PySide6 import QtWidgets,QtCore,QtPdf
+from unittest.mock import patch
+from acquisition_part1 import EventCapture,defaults
+from wave_tcp import Frame,NO_TRIGGER
+from run_data import Run
+from dashboard import Dashboard
+from offline_review import OfflineReview
+from recorded_batch import RecordedBatchDialog,Settings,report_rows,bounds
+from vibration import load_dll
+class RecordedBatch(unittest.TestCase):
+    def test_recorded_batch_all_subset_peaks_pdf(self):
+        app=QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        w=Dashboard();v=OfflineReview(w);fs=102400.;t=np.arange(10240)/fs
+        x=np.stack([np.sin(2*np.pi*1000*t)+.25*np.sin(2*np.pi*2000*t),2*np.sin(2*np.pi*1000*t)+.5*np.sin(2*np.pi*3000*t),3*np.sin(2*np.pi*1000*t)]).astype(np.float32)
+        with tempfile.TemporaryDirectory() as tmp:
+            rows=defaults();rows[1][4]="2"
+            e=EventCapture(rows,3,fs,tmp,.1,"Manual",0,0)
+            for i in range(2):
+                q=x[:,i*5120:(i+1)*5120];e.feed(Frame(1,i,i*5120,NO_TRIGGER,fs,0,q),q,True)
+            run=Run(e.path);v.runs=[run];v.channel.setCurrentText("CH002");v.seconds.setValue(.1);v.all_channels.setChecked(True)
+            dlg=RecordedBatchDialog(v);dlg.show();app.processEvents()
+            dlg.lines.setValue(512);dlg.window.setCurrentIndex(0);dlg.fmin.setValue(900);dlg.fmax.setValue(1100);dlg.amin.setValue(.8);dlg.amax.setValue(3.5)
+            self.assertEqual(dlg.selected(),["CH001","CH002","CH003"])
+            lib=load_dll(w.dll);out=list(report_rows(run,dlg.selected(),dlg.settings(),lib))
+            self.assertEqual([len(a["peaks"]) for a in out],[1,0,1]);self.assertAlmostEqual(out[0]["peaks"][0][0],1000);self.assertAlmostEqual(out[2]["peaks"][0][1],3,places=5)
+            self.assertAlmostEqual(np.max(out[1]["y"]),4.5,delta=.6)
+            self.assertEqual(len(out[0]["f"]),513)
+            self.assertEqual(out[0]["count"],10240)
+            self.assertFalse(v.plots);self.assertIsNone(w.displayed)
+            for name,ids in [("all",["CH001","CH002","CH003"]),("subset",["CH001","CH003"])]:
+                dlg.select_all(False)
+                for i in range(dlg.list.count()):
+                    if dlg.list.item(i).data(QtCore.Qt.ItemDataRole.UserRole) in ids:dlg.list.item(i).setCheckState(QtCore.Qt.CheckState.Checked)
+                self.assertEqual(dlg.selected(),ids)
+                path=pathlib.Path(tmp)/(name+".pdf")
+                with patch.object(QtWidgets.QFileDialog,"getSaveFileName",return_value=(str(path),"PDF")):dlg.pdf.click()
+                self.assertIn(f"{len(ids)} recorded channels",dlg.note.text(),dlg.note.text())
+                self.assertGreater(path.stat().st_size,1000)
+                doc=QtPdf.QPdfDocument();self.assertEqual(doc.load(str(path)),QtPdf.QPdfDocument.Error.None_);self.assertEqual(doc.pageCount(),len(ids))
+                for i,ch in enumerate(ids):
+                    content=doc.getAllText(i).text();self.assertIn(ch,content);self.assertIn("qualifying FFT peaks",content)
+                doc.close()
+            dlg.whole.setChecked(True);self.assertEqual(bounds(run,dlg.settings()),(0,10240))
+            dlg.select_all(False);self.assertFalse(dlg.pdf.isEnabled());self.assertFalse(dlg.print.isEnabled())
+            with self.assertRaises(ValueError):bounds(run,Settings(seconds=.1,fmax=999999))
+            dlg.close();v.runs.clear();del run;v.close();w.close();app.processEvents()
+if __name__=="__main__":unittest.main(verbosity=2)
