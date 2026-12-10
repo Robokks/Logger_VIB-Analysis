@@ -2,12 +2,13 @@
 import numpy as np
 from scipy.signal import butter,sosfilt,detrend
 from offline_sine import prepare_wave
-from analysis_modes import Shock
+from analysis_modes import Shock,validate_srs
 from vibration import load_dll
 from wave_tcp import Frame,NO_TRIGGER
 def transient_result(x,fs,damping,lo,hi,division,lowpass=0,highpass=0,remove_dc=False,remove_trend=False,dll=None):
     x=np.asarray(x,dtype=np.float64)
-    if x.ndim!=1 or len(x)<2 or not np.isfinite(x).all() or not 0<lo<hi<=min(20000,fs/5):raise ValueError("Invalid transient waveform or SRS frequency range")
+    if x.ndim!=1 or len(x)<2 or not np.isfinite(x).all():raise ValueError("Invalid transient waveform: at least two finite samples required")
+    validate_srs(damping,lo,hi,division,fs,lowpass,highpass)
     if remove_trend:x=detrend(x)
     elif remove_dc:x=x-x.mean()
     if highpass:
