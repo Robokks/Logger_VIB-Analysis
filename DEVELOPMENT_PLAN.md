@@ -1,0 +1,61 @@
+# Rust Vibration Engine — development and qualification plan
+
+## Objective
+
+A reusable live vibration analysis library for a workstation application. Real-time ingestion and analysis are the primary workload; offline reprocessing reuses the same numerical kernels. The acquisition controller owns hardware timing, authoritative trigger, pre-trigger capture and primary raw recording. No private logger code or customer documents are published here.
+
+## Architecture and interfaces
+
+- LabVIEW: hardware configuration, synchronized NI-DAQmx acquisition, sample index and timestamp, channel configuration/calibration, trigger/arm/stop, local raw TDMS recorder and recovery, Network Stream writer, controller diagnostics.
+- Rust: bounded streaming receiver and queues, synchronized channel-major blocks, online DSP, continuity monitoring, display reduction, native C ABI, simulator and offline numerical kernels.
+- Python: existing logger integration (separate private repository until authorized), configuration, live plots, trigger commands/status, alarms, report/export, test harness. Python is not responsible for sample timing or per-sample loops.
+- Communication: qualify existing nwstreams client first using read_raw; then a compatible native Rust receiver. The protocol is unofficial; keep supported LabVIEW receiver bridge as a fallback. Do not claim supported NI compatibility without hardware testing.
+- Block contract: run/configuration revision, monotonic first sample index, UTC start reference and hardware sample period, channel IDs/order, sample count, calibrated units, quality flags, trigger sample index. Float32 channel-major transport, Float64 computation. Explicit length, endianness and ownership at ABI boundaries. No JSON waveform payloads.
+- Independent controller recorder must not be blocked by any workstation or DSP queue. Detect gaps, reject invalid blocks, expose backpressure and stale results. Stop/arm policy is controller-owned. Active/standby workstation control requires explicit ownership.
+
+## Throughput target
+
+128 channels at 102400 samples/s/ch = 52.4288 MB/s of Float32 data (31.45728 GB for 600 seconds). Expansion to 160 channels = 65.536 MB/s (39.3216 GB for 600 seconds). Proposed 50 ms blocks: 5120 samples/channel, 2.62144 MB at 128 channels, 3.2768 MB at 160. Transport overhead, copies and disk metadata are additional. Windows workstation processing is soft real-time; no hard deadline guarantee. Full-rate acquisition, trigger and lossless recording are independently qualified. DSP latency targets depend on FFT size, overlap, selected channels and enabled analysis modes.
+
+## Ordered development gates
+
+| Phase | Deliverable | Required automated acceptance gate |
+|---|---|---|
+| 01 | Core bounded async waveform ingestion, sample continuity, all-channel statistics, selected-channel FFT/PSD, ABI v1 | Rust regression tests; Windows DLL and Linux SO; prior CI run 1 passed |
+| 02 | Parallel multichannel streaming FFT/PSD, configurable FFT length, overlap, linear/exponential/peak averaging, windows, versioned ABI | Python loads release DLL/SO; compare to NumPy FFT/PSD; test 128/160 channels, cross-block windows, gaps, averaging and invalid parameters. Initial run 2 failed at compilation; fix committed, verification required. Blackman is not Kaiser-Bessel; add specified Kaiser-Bessel window before qualification. |
+| 03 | Complex CSD, H1/H2 FRF where valid, coherence, phase, real/imag spectrum, auto/cross correlation | Known gain/delay/phase, correlated and independent noise, denominator-zero behavior, NumPy/SciPy reference, reference selection and gap reset |
+| 04 | Swept sine tracking: reference frequency, fundamental amplitude/phase, broadband RMS, fixed Hz or proportional tracking bandwidth, transmissibility, multi-run concatenate | Synthetic up/down sweeps with gain, phase, harmonics, noise and reference loss; report tracking accuracy and latency |
+| 05 | Transient and SRS: trigger-event ingestion, positive/negative/primary/residual/maximax, damping and octave frequency grid, baseline correction | Analytic/reference shock waveforms, damping/frequency range checks, time-step convergence; preliminary vs final SRS distinguished |
+| 06 | Band RMS and fractional octave 1/1 through 1/24; spectral range integration | Known tones/noise, compare power conservation and band boundaries; document standard/algorithm and limitations |
+| 07 | Butterworth and Bessel low/high/band-pass/stop; persistent filter state and cutoff validation | SciPy reference, impulse/step/frequency response, phase, continuity between blocks, stability near limits |
+| 08 | Integration/differentiation, complex/real arithmetic, polynomial fitting, smoothing, spike handling and data editing kernels | Analytical vectors, units, DC/edge handling, SciPy/NumPy reference; offline edits never mutate archived raw data |
+| 09 | Peak picking, waterfall history, min/max envelope, plot-ready statistics | Known peaks, display reduction preserves extrema, bounded history, cursor/time alignment; latest results not lossless record |
+| 10 | Network Streams integration: qualify Python read_raw adapter then native Rust transport with existing public fixture tests; fallback NI bridge | Replay fixtures, framing/multiple elements/credits, bounded sizes, partial frames, reconnect, discontinuity; real LabVIEW compatibility separately required |
+| 11 | Real-time simulator for 128/160 channels, configurable signals, event/trigger simulation and fault injection | Deterministic samples, pacing, sample index, known gain/phase, gap/NaN/queue pressure, trigger timestamps |
+| 12 | 600-second paced full-rate and extended endurance tests (24 h target) | Report accepted/processed blocks, drops, queue depth, p50/p95/p99/max latency, CPU/RSS, sustained rates, configuration and environment. Fail on loss in qualified mode. Never equate synthetic tests with hardware FAT. |
+| 13 | Python ctypes wrapper, live demo and LabVIEW Call Library Function Node integration docs/examples; Windows distribution | Python tests against built DLL, ABI sizes/alignment, lifetime, invalid inputs, repeat create/destroy, API version, install and smoke. LabVIEW hardware execution separately verified. |
+| 14 | Production qualification and release | Numerical accuracy matrix, requirements traceability, review/security, instrument front-end DSP allocation, real hardware sync/phase, trigger, recording/recovery, redundancy and network disconnect, FAT/SAT, offline installer/licensing. No production-ready claim until verified. |
+
+Each phase is implemented, built, tested, reviewed and recorded separately before the next phase. If CI fails, diagnose logs, fix and rerun. Do not mark a phase passed until the workflow and its numerical tests have succeeded. If hardware is unavailable, label the corresponding tests NOT RUN / pending.
+
+## Required GitHub Actions pipeline
+
+1. Checkout exact commit and build with Rust stable on Windows x64 and Ubuntu.
+2. Run Rust regression and negative tests in release mode.
+3. Build cdylib (Windows vibration_engine.dll, Linux libvibration_engine.so).
+4. Install Python and independent numerical reference dependencies (NumPy/SciPy as needed).
+5. Load the actual compiled library via ctypes, declare argument and result types explicitly, submit real arrays and assert outputs against independent references. No mock DLLs or self-derived expected results.
+6. Test malformed parameters, lifecycle, gap handling and pressure. Add numerical test cases with each feature. Fail on assertion, timeout or missing artifact.
+7. Upload versioned library, C headers, Python test/wrapper and test reports; save workflow run ID, commit SHA, platform, result and outstanding limitations.
+8. Add separate configurable duration performance/soak workflow; include paced 600-second run and manually dispatched 24-hour run. Publish measurements, not only a pass label.
+
+## Implementation and qualification status
+
+- Phase 01: CI run 1 (48510943141), commit f03f1db747b81d4fee058df98ba8f41231095ee0; Windows and Linux both passed five Rust tests; artifacts produced. Actual hardware not tested.
+- Phase 02: implementation committed cd846d81138f4b9e93c36fef18ca7a6451b05d64; CI run 2 (48513270124) failed on a Rust match-arm syntax error. Compiler fix included with this plan update; subsequent CI must be checked before declaring success.
+- Phases 03–14: pending implementation and qualification.
+- No actual PXI, LabVIEW or network stream high-rate validation has been completed. Dedicated front-end DSP, cross-chassis clock/phase, sample recovery and redundancy must be verified on the final instrumentation. Existing private logger code remains outside this public repository.
+
+## Release conventions
+
+Versioned C ABI; additive exports rather than silently changing existing signatures. Publish the Windows x64 DLL and Linux SO with headers and Python test scripts from passing CI. Use an explicit configuration ID and version, fixed-width C types and clear memory ownership. Record dependencies and lockfile for reproducibility; preserve source and algorithm references. Never report build success based only on a commit or an uncompleted workflow.

@@ -116,7 +116,7 @@ pub extern "C" fn ve_multi_create(channels:u32,fs:f64,fft_len:u32,hop:u32,max_bl
     let out=Arc::clone(&latest);
     let worker=thread::Builder::new().name("multi-dsp".into()).spawn(move||{
         let mut p=Processor::new(cfg);
-        while let Ok(b)=rx.recv(){p.process(b);match out.lock(){Ok(mut v)=>*v=p.result.clone(),Err(_)=>break;}}
+        while let Ok(b)=rx.recv(){p.process(b);match out.lock(){Ok(mut v)=>*v=p.result.clone(),Err(_)=>break,}}
     });
     match worker {Ok(w)=>Box::into_raw(Box::new(MultiEngine{cfg,tx:Some(tx),latest,worker:Some(w)})),Err(_)=>std::ptr::null_mut()}
 }
