@@ -72,4 +72,13 @@ Each phase is implemented on its own branch, built, tested, reviewed and recorde
 Versioned C ABI; additive exports rather than silently changing existing signatures. Publish the Windows x64 DLL with headers and Python test scripts from passing CI. Use an explicit configuration ID and version, fixed-width C types and clear memory ownership. Record dependencies and lockfile for reproducibility; preserve source and algorithm references. Never report build success based only on a commit or an uncompleted workflow.
 
 ## Follow-on workstation GUI — TCP simulation
-Separate Windows TCP simulator and live PySide6 dashboard on feature/python-live-dashboard. VIB1 binary protocol with CRC and continuity checks, real DLL FFT/PSD and statistics, simulated trigger events, channel selector, plotting and CSV snapshots. Windows actual DLL loopback and Qt widget tests pending CI. Native LabVIEW Network Streams and PXI/24h hardware qualification remain NOT RUN; see rust/docs/TCP_DASHBOARD.md.
+Separate Windows TCP simulator and live PySide6 dashboard on feature/python-live-dashboard. VIB1 binary protocol with CRC and continuity checks, real DLL FFT/PSD and statistics, simulated trigger events, channel selector, plotting and CSV snapshots. Windows runs 67 (48535130047) and 68 (48535162768) passed 17 Rust and 45 Python tests including TCP and Qt; PR #12 merged. Native LabVIEW Network Streams and PXI/24h hardware qualification remain NOT RUN; see rust/docs/TCP_DASHBOARD.md.
+
+## Workstation UI/UX increment
+Separate branch feature/das-workstation-ui: dedicated navigation, persistent connection controls, live waveform/FFT overlay, actual DLL PSD/FRF, sine and selected-channel post-trigger SRS workspaces, channel calibration CSV and diagnostics. Windows CI pending. See rust/docs/WORKSTATION_UI.md for limitations and remaining requirements.
+
+UI review revision: startup legend crash reproduced in runs 71/72; fix, top-tab visual design, dark/light, spectrum controls, multichannel selection/grid and real screenshot regression committed on same feature branch; Windows CI pending.
+
+Desktop menu, graph properties and layout JSON added on same branch; duplicate legacy method definitions removed. Windows CI pending.
+
+UI compact-layout follow-up on feature/das-workstation-ui: previous commit 274a44b passed Windows runs 79/80; reset grid stretches, compact toolbar, resizable channel readings panel and geometry regression. New CI pending; no hardware test claim.

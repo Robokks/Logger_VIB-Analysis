@@ -1,10 +1,14 @@
 """Windows desktop real-time vibration dashboard using TCP and actual Rust DLL."""
 import argparse,csv,pathlib,socket,sys,threading,time
+from contextlib import ExitStack
 import numpy as np
-from PySide6 import QtCore,QtWidgets
+from PySide6 import QtCore,QtWidgets,QtGui
 import pyqtgraph as pg
 from vibration import load_dll,MultiEngine
-from wave_tcp import receive,Continuity,NO_TRIGGER
+from wave_tcp import receive,Continuity,NO_TRIGGER,Frame
+from analysis_modes import Sine,Shock
+from graph_properties import GraphManager,FormattedAxis
+from desktop_menu import DesktopMenus
 class Latest:
     def __init__(self):self.lock=threading.Lock();self.value=None;self.replaced=0
     def put(self,value):
@@ -17,9 +21,10 @@ class Latest:
 class Receiver(QtCore.QThread):
     failure=QtCore.Signal(str)
     online=QtCore.Signal(int,float,int)
-    def __init__(self,host,port,n,overlap,window,averages,mode,dll=None,parent=None):
+    def __init__(self,host,port,n,overlap,window,averages,mode,dll=None,parent=None,settings=None,calibration=None):
         super().__init__(parent);self.host=host;self.port=port;self.n=n;self.overlap=overlap
         self.window=window;self.averages=averages;self.mode=mode;self.dll=dll
+        self.settings=settings or {};self.calibration=calibration;self.events=[]
         self.stop_flag=threading.Event();self.latest=Latest();self.sock=None;self.guard=threading.Lock();self.trigger=None
     def stop(self):
         self.stop_flag.set()
@@ -36,13 +41,31 @@ class Receiver(QtCore.QThread):
                 f=receive(s);continuity.check(f);c,b=f.data.shape
                 self.online.emit(c,f.fs,b)
                 hop=max((self.n+9)//10,round(self.n*(100-self.overlap)/100))
-                with MultiEngine(lib,c,f.fs,self.n,hop=hop,max_block=b,window=self.window,averages=self.averages,mode=self.mode) as engine:
+                with ExitStack() as stack:
+                    mode=self.settings.get("analysis","Live / FFT")
+                    ref=self.settings.get("reference",0)
+                    if mode!="Live / FFT" and ref>=c:raise ValueError("Selected reference / event channel is not available")
+                    engine=stack.enter_context(MultiEngine(lib,c,f.fs,self.n,hop=hop,max_block=b,window=self.window,averages=self.averages,mode=self.mode,reference=ref if mode=="Random / FRF" else None))
+                    sine=stack.enter_context(Sine(lib,c,f.fs,b,ref,*self.settings["sine"])) if mode=="Swept sine" else None
+                    shock=stack.enter_context(Shock(lib,f.fs,b,ref,*self.settings["shock"])) if mode=="Transient / SRS" else None
+                    gains=np.ones((c,1),np.float32);offsets=np.zeros((c,1),np.float32)
+                    if self.calibration:
+                        gains[:,0]=[v[0] for v in self.calibration[:c]];offsets[:,0]=[v[1] for v in self.calibration[:c]]
                     count=0;start=time.monotonic()
                     while not self.stop_flag.is_set():
-                        if f.trigger!=NO_TRIGGER:self.trigger=f.trigger
+                        if f.trigger!=NO_TRIGGER:
+                            self.trigger=f.trigger
+                            self.events.append((f.run,f.trigger,f.trigger/f.fs))
+                            if len(self.events)>1000:self.events.pop(0)
+                        if np.any(gains!=1) or np.any(offsets!=0):
+                            f=Frame(f.run,f.seq,f.first,f.trigger,f.fs,f.flags,np.ascontiguousarray(f.data*gains+offsets,dtype=np.float32))
                         if not engine.submit(f.first,f.data):raise RuntimeError("DSP queue full")
                         count+=1;r=engine.wait(count,3.)
                         if r["info"].stream.next_sample!=f.first+b or r["info"].stream.invalid_blocks:raise RuntimeError("DSP sample continuity failure")
+                        if mode=="Random / FRF":r["cross"]=engine.cross_snapshot()
+                        if sine:r["sine"]=sine.process(f)
+                        if shock:r["shock"]=shock.process(f)
+                        r["events"]=tuple(self.events)
                         self.latest.put((f,r,self.trigger,count,time.monotonic()-start))
                         f=receive(s);continuity.check(f)
         except Exception as exc:
@@ -50,95 +73,498 @@ class Receiver(QtCore.QThread):
         finally:
             with self.guard:self.sock=None
 class Dashboard(QtWidgets.QMainWindow):
+    PAGES=["Live monitor","Random / FRF","Swept sine","Transient / SRS","Acquisition setup","Channel setup","Diagnostics"]
+    COLORS=["#1476b8","#da7937","#16937c","#9b60b4"]
     def __init__(self,dll=None):
-        super().__init__();self.dll=dll;self.worker=None;self.frame=None;self.fault=False;self.channels=0
-        self.setWindowTitle("Vibration DAS | Live workstation");self.resize(1420,900);self.setMinimumSize(850,620)
-        self.setStyleSheet("QMainWindow,QWidget#root{background:#f3f6fa;color:#17243a} QGroupBox{font-weight:600;border:1px solid #d9e1ed;border-radius:8px;margin-top:12px;padding:10px;background:white} QGroupBox::title{subcontrol-origin:margin;left:12px;padding:0 5px} QPushButton{padding:7px 15px;border-radius:5px;background:#e2e8f0;color:#17243a;font-weight:600} QPushButton:disabled{color:#9ba7b5} QPushButton#connect{background:#2563eb;color:white} QLineEdit,QComboBox,QSpinBox{padding:5px;border:1px solid #ccd6e3;border-radius:4px;background:white} QTableWidget{background:white;gridline-color:#e2e8f0} QHeaderView::section{background:#eaf0f7;padding:6px;border:0} QLabel#title{font-size:24px;font-weight:700} QLabel#state{font-weight:700;color:#2563eb}")
-        root=QtWidgets.QWidget(objectName="root");self.setCentralWidget(root);layout=QtWidgets.QVBoxLayout(root);layout.setContentsMargins(18,14,18,12);layout.setSpacing(10)
-        top=QtWidgets.QHBoxLayout();title=QtWidgets.QLabel("Vibration DAS",objectName="title");top.addWidget(title);top.addStretch();self.state=QtWidgets.QLabel("DISCONNECTED",objectName="state");top.addWidget(self.state);layout.addLayout(top)
-        layout.addWidget(QtWidgets.QLabel("TCP waveform input  •  Rust real-time analysis  •  Synthetic simulator (no PXI hardware)"))
-        g=QtWidgets.QGroupBox("Acquisition connection and analysis");row=QtWidgets.QGridLayout(g)
-        self.host=QtWidgets.QLineEdit("127.0.0.1");self.port=QtWidgets.QSpinBox();self.port.setRange(1,65535);self.port.setValue(5501)
-        self.fft=QtWidgets.QComboBox();self.fft.addItems(["512","1024","2048","4096","8192","16384","32768"]);self.fft.setCurrentText("2048")
-        self.overlap=QtWidgets.QSpinBox();self.overlap.setRange(0,90);self.overlap.setSuffix(" %")
-        self.window=QtWidgets.QComboBox();self.window.addItems(["Rectangular","Hann","Blackman","Exponential","Kaiser"]);self.window.setCurrentIndex(1)
-        self.avg=QtWidgets.QSpinBox();self.avg.setRange(1,1000);self.avg.setValue(1)
-        self.mode=QtWidgets.QComboBox();self.mode.addItems(["Linear","Exponential","Peak hold"])
-        self.config_controls=[self.host,self.port,self.fft,self.overlap,self.window,self.avg,self.mode]
-        for i,(name,control) in enumerate(zip(["Host","Port","FFT samples","Overlap","Window","Averages","Average mode"],self.config_controls)):
-            row.addWidget(QtWidgets.QLabel(name),0,i);row.addWidget(control,1,i)
-        self.connect_btn=QtWidgets.QPushButton("Connect",objectName="connect");self.disconnect_btn=QtWidgets.QPushButton("Disconnect")
-        row.addWidget(self.connect_btn,1,7);row.addWidget(self.disconnect_btn,1,8);layout.addWidget(g)
+        super().__init__();self.dll=dll;self.worker=None;self.frame=None;self.fault=False;self.channels=0;self.displayed=None;self.sine_history=[];self.last_sine=None;self.dark=False;self.plots=[];self.empty_items={};self.selection_busy=False;self.page_number=0;self.grid_plots=[];self.extra_curves={};self.cursor_manual=False;self.psd_manual=False;self.graphs=GraphManager(self);self.saved_selection=None
+        self.configure_font();self.setWindowTitle("Vibration DAS | Acquisition workstation");self.resize(1480,900);self.setMinimumSize(960,650)
+        root=QtWidgets.QWidget(objectName="root");self.setCentralWidget(root);outer=QtWidgets.QVBoxLayout(root);outer.setContentsMargins(0,0,0,0);outer.setSpacing(0)
+        header=QtWidgets.QFrame(objectName="header");h=QtWidgets.QHBoxLayout(header);h.setContentsMargins(16,9,16,9);h.setSpacing(10)
+        mark=QtWidgets.QLabel("VA",objectName="logo");mark.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter);mark.setFixedSize(38,38);h.addWidget(mark)
+        brand=QtWidgets.QVBoxLayout();brand.setSpacing(0);brand.addWidget(QtWidgets.QLabel("VIBRATION DAS",objectName="brand"));brand.addWidget(QtWidgets.QLabel("GENERAL-PURPOSE ANALYSIS",objectName="subbrand"));h.addLayout(brand);h.addStretch()
+        self.state=QtWidgets.QLabel("DISCONNECTED",objectName="state");h.addWidget(self.state)
+        self.theme=QtWidgets.QComboBox();self.theme.addItems(["Light","Dark"]);self.theme.setToolTip("Appearance");h.addWidget(self.theme)
+        self.connect_btn=QtWidgets.QPushButton("Connect",objectName="connect");self.disconnect_btn=QtWidgets.QPushButton("Disconnect");h.addWidget(self.connect_btn);h.addWidget(self.disconnect_btn);outer.addWidget(header)
         self.connect_btn.clicked.connect(self.connect_source);self.disconnect_btn.clicked.connect(self.disconnect_source)
-        kpi=QtWidgets.QHBoxLayout();self.metrics={}
+        self.nav=QtWidgets.QTabBar(objectName="nav");self.nav.setExpanding(False);self.nav.setUsesScrollButtons(True);self.nav.setIconSize(QtCore.QSize(16,16))
+        for title,symbol in zip(self.PAGES,("wave","spectrum","sine","shock","settings","channels","health")):self.nav.addTab(self.nav_icon(symbol),title)
+        outer.addWidget(self.nav)
+        main=QtWidgets.QWidget();ml=QtWidgets.QVBoxLayout(main);ml.setContentsMargins(14,10,14,10);ml.setSpacing(8);outer.addWidget(main,1)
+        # The top tabs already identify the workspace. Keep one compact control row.
+        self.heading=QtWidgets.QLabel("Live monitor");self.heading.hide()
+        self.graph_toolbar=QtWidgets.QFrame(objectName="graphToolbar");tb=QtWidgets.QHBoxLayout(self.graph_toolbar);tb.setContentsMargins(6,3,6,3);tb.setSpacing(6)
+        self.toolbar_live=QtWidgets.QWidget();self.live_controls=QtWidgets.QHBoxLayout(self.toolbar_live);self.live_controls.setContentsMargins(0,0,0,0);self.live_controls.setSpacing(5)
+        tb.addWidget(self.toolbar_live);tb.addStretch(1)
+        self.spectrum_strip=QtWidgets.QToolButton();self.spectrum_strip.setText("Spectrum");self.spectrum_strip.setToolTip("FFT / PSD frequency range and scale");self.spectrum_strip.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
+        spectrum_menu=QtWidgets.QMenu(self.spectrum_strip);spectrum_form=QtWidgets.QWidget();sf=QtWidgets.QFormLayout(spectrum_form);sf.setContentsMargins(12,8,12,8);sf.setSpacing(6)
+        self.range_low=self.spin(0,500000,0,1);self.range_high=self.spin(1,500000,10000,1)
+        self.db=QtWidgets.QCheckBox("dB amplitude / power");self.logfreq=QtWidgets.QCheckBox("Log frequency");self.apply_range=QtWidgets.QPushButton("Apply")
+        sf.addRow("From (Hz)",self.range_low);sf.addRow("To (Hz)",self.range_high);sf.addRow(self.db);sf.addRow(self.logfreq);sf.addRow(self.apply_range)
+        sa=QtWidgets.QWidgetAction(spectrum_menu);sa.setDefaultWidget(spectrum_form);spectrum_menu.addAction(sa);self.spectrum_strip.setMenu(spectrum_menu);self.apply_range.clicked.connect(spectrum_menu.hide);tb.addWidget(self.spectrum_strip)
+        self.status_details=QtWidgets.QToolButton();self.status_details.setText("Status");self.status_details.setToolTip("TCP simulator acquisition status");self.status_details.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
+        status_menu=QtWidgets.QMenu(self.status_details);status_form=QtWidgets.QWidget();sm=QtWidgets.QFormLayout(status_form);sm.setContentsMargins(12,8,12,8);self.metrics={}
         for name in ("Channels","Sample rate","Input rate","Blocks","Trigger sample"):
-            group=QtWidgets.QGroupBox(name);v=QtWidgets.QVBoxLayout(group);label=QtWidgets.QLabel("—");label.setStyleSheet("font-size:19px;font-weight:600;");v.addWidget(label);kpi.addWidget(group);self.metrics[name]=label
-        layout.addLayout(kpi)
-        splitter=QtWidgets.QSplitter();layout.addWidget(splitter,1)
-        left=QtWidgets.QWidget();ll=QtWidgets.QVBoxLayout(left);ll.setContentsMargins(0,0,0,0);controls=QtWidgets.QHBoxLayout()
-        self.channel=QtWidgets.QComboBox();self.channel.addItem("CH001");self.freeze=QtWidgets.QCheckBox("Freeze plots");self.export_btn=QtWidgets.QPushButton("Export FFT CSV")
-        controls.addWidget(QtWidgets.QLabel("Channel"));controls.addWidget(self.channel);controls.addStretch();controls.addWidget(self.freeze);controls.addWidget(self.export_btn);ll.addLayout(controls)
-        self.tabs=QtWidgets.QTabWidget();ll.addWidget(self.tabs,1)
-        page=QtWidgets.QWidget();p=QtWidgets.QVBoxLayout(page)
-        self.wave,self.wave_line=self.plot("Time waveform","Amplitude","Time (ms)","#2563eb")
-        self.spec,self.spec_line=self.plot("FFT peak amplitude","Amplitude","Frequency (Hz)","#059669")
-        p.addWidget(self.wave,1);p.addWidget(self.spec,1);self.tabs.addTab(page,"Live waveform + FFT")
-        page2=QtWidgets.QWidget();p2=QtWidgets.QVBoxLayout(page2);self.psd,self.psd_line=self.plot("Power spectral density","Amplitude²/Hz","Frequency (Hz)","#9333ea");p2.addWidget(self.psd);self.tabs.addTab(page2,"PSD")
-        splitter.addWidget(left)
-        right=QtWidgets.QGroupBox("Live channel statistics");rr=QtWidgets.QVBoxLayout(right);self.table=QtWidgets.QTableWidget(0,5);self.table.setHorizontalHeaderLabels(["Channel","RMS","Min","Max","Peak"]);self.table.verticalHeader().hide();self.table.setEditTriggers(QtWidgets.QAbstractItemView.EditTrigger.NoEditTriggers);self.table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectionBehavior.SelectRows);self.table.horizontalHeader().setSectionResizeMode(QtWidgets.QHeaderView.ResizeMode.Stretch);rr.addWidget(self.table);splitter.addWidget(right);splitter.setSizes([1000,400])
-        self.table.cellClicked.connect(lambda r,c:self.channel.setCurrentIndex(r))
-        self.export_btn.clicked.connect(self.export);self.note=QtWidgets.QLabel("Start the independent TCP simulator, then connect.");self.note.setWordWrap(True);layout.addWidget(self.note)
-        self.timer=QtCore.QTimer(self);self.timer.timeout.connect(self.tick);self.timer.start(100);self.buttons(False)
+            lab=QtWidgets.QLabel("—");lab.setStyleSheet("font-weight:700");sm.addRow(name,lab);self.metrics[name]=lab
+        sm.addRow("Source",QtWidgets.QLabel("TCP simulator"));ma=QtWidgets.QWidgetAction(status_menu);ma.setDefaultWidget(status_form);status_menu.addAction(ma);self.status_details.setMenu(status_menu);tb.addWidget(self.status_details)
+        ml.addWidget(self.graph_toolbar)
+        self.pages=QtWidgets.QStackedWidget();ml.addWidget(self.pages,1)
+        self.setup_controls=[];self.make_live();self.make_random();self.make_sine();self.make_shock();self.make_setup();self.make_channels();self.make_diagnostics()
+        self.note=QtWidgets.QLabel("Start the independent Windows TCP simulator, then connect.");self.note.setWordWrap(True);self.statusBar().addWidget(self.note,1)
+        self.timer=QtCore.QTimer(self);self.timer.timeout.connect(self.tick);self.timer.start(100)
+        self.nav.currentChanged.connect(self.navigate);self.navigate(0);self.buttons(False)
+        self.theme.currentTextChanged.connect(self.apply_theme);self.apply_range.clicked.connect(self.range_changed);self.db.toggled.connect(self.range_changed);self.logfreq.toggled.connect(self.range_changed)
+        self.range_low.editingFinished.connect(self.range_changed);self.range_high.editingFinished.connect(self.range_changed)
+        self.menus=DesktopMenus(self);self.apply_theme("Light");self.range_changed()
+    def configure_font(self):
+        app=QtWidgets.QApplication.instance()
+        import os
+        font_dir=pathlib.Path(os.environ.get("WINDIR",r"C:\Windows"))/"Fonts"
+        if "Segoe UI" not in QtGui.QFontDatabase.families():
+            for name in ("segoeui.ttf","segoeuib.ttf","segoeuisl.ttf","arial.ttf"):
+                p=font_dir/name
+                if p.is_file():QtGui.QFontDatabase.addApplicationFont(str(p))
+        font=QtGui.QFont("Segoe UI",10);app.setFont(font);self.setFont(font)
+    def nav_icon(self,symbol):
+        pix=QtGui.QPixmap(20,20);pix.fill(QtCore.Qt.GlobalColor.transparent);p=QtGui.QPainter(pix);p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        p.setPen(QtGui.QPen(QtGui.QColor("#1769d2"),1.6,QtCore.Qt.PenStyle.SolidLine,QtCore.Qt.PenCapStyle.RoundCap,QtCore.Qt.PenJoinStyle.RoundJoin))
+        points={"wave":[(2,10),(5,10),(7,3),(10,17),(13,5),(16,13),(18,10)],"sine":[(2,10),(5,4),(8,3),(11,10),(14,17),(17,15),(18,10)],"shock":[(2,16),(6,16),(8,2),(10,17),(13,8),(16,16),(18,16)],"health":[(2,10),(6,10),(8,6),(11,15),(14,4),(17,10),(18,10)]}
+        if symbol in points:p.drawPolyline(QtGui.QPolygonF([QtCore.QPointF(x,y) for x,y in points[symbol]]))
+        elif symbol=="spectrum":
+            for x,y in [(3,14),(7,8),(11,3),(15,11),(18,15)]:p.drawLine(x,18,x,y)
+        elif symbol=="settings":
+            for y,x in [(4,7),(10,14),(16,6)]:p.drawLine(2,y,18,y);p.drawEllipse(QtCore.QPointF(x,y),2,2)
+        else:
+            for y in (3,11):
+                for x in (3,11):p.drawRoundedRect(QtCore.QRectF(x,y,6,6),1,1)
+        p.end();return QtGui.QIcon(pix)
+    def set_state(self,state):
+        self.state.setText(state)
+        bg,fg={"CONNECTED":("#dcf5e9","#087f68"),"CONNECTING":("#fff0c7","#865600"),"FAULT / STALE":("#fce1e1","#a4262c")}.get(state,("#dce4ed","#475569"))
+        self.state.setStyleSheet(f"background:{bg};color:{fg};padding:6px 11px;border-radius:11px;font-weight:700")
+    def apply_theme(self,theme):
+        self.dark=theme=="Dark"
+        bg,card,ink,muted,border,blue,soft,grid=("#101a28","#192739","#e0e9f4","#9aacc3","#304157","#70a9ff","#253c59","#2a3c50") if self.dark else ("#f0f3f8","#ffffff","#182b40","#64748b","#dce4ed","#1769d2","#eaf2ff","#e7edf4")
+        self.setStyleSheet(f"""
+        QWidget{{font-family:'Segoe UI';font-size:13px;color:{ink}}} QMainWindow,QWidget#root{{background:{bg}}}
+        QFrame#header{{background:#12263e;border:0}} QLabel#brand{{color:white;font-size:19px;font-weight:700}} QLabel#subbrand{{color:#a9bdd3;font-size:10px}} QLabel#logo{{background:#1769d2;color:white;font-weight:700;font-size:18px;border-radius:7px}}
+        QTabBar#nav{{background:{card};border-bottom:1px solid {border}}} QTabBar::tab{{background:{card};padding:10px 12px;color:{muted};border-bottom:3px solid transparent}} QTabBar::tab:selected{{background:{soft};color:{blue};border-bottom:3px solid {blue};font-weight:600}}
+        QLabel#heading{{font-size:21px;font-weight:700}} QLabel#source{{color:{muted};font-size:11px;font-weight:600}}
+        QFrame#card,QFrame#graphToolbar{{background:{card};border:1px solid {border};border-radius:7px}} QWidget#gridSurface,QWidget#gridViewport,QScrollArea#gridScroll{{background:{bg}}} QFrame#graphToolbar QComboBox,QFrame#graphToolbar QPushButton,QFrame#graphToolbar QToolButton{{min-height:24px;padding:2px 5px;border:1px solid {border};border-radius:4px;background:{card}}} QFrame#graphToolbar QToolButton::menu-indicator{{subcontrol-position:right center}}
+        QGroupBox{{font-weight:600;border:1px solid {border};border-radius:7px;margin-top:12px;padding:9px;background:{card}}} QGroupBox::title{{subcontrol-origin:margin;left:10px;padding:0 5px}}
+        QPushButton{{min-height:28px;padding:3px 10px;border:1px solid {border};border-radius:6px;background:{card};font-weight:600}} QPushButton:hover{{background:{soft};border-color:{blue}}}
+        QPushButton:disabled{{background:{grid};color:{muted};border-color:{border}}} QPushButton#connect{{background:#1769d2;color:white;border:1px solid #1769d2}} QPushButton#connect:disabled{{background:#45586e;color:#a9bbcd;border:1px solid #65768a}}
+        QLineEdit,QComboBox,QSpinBox,QDoubleSpinBox{{min-height:26px;padding:3px 6px;border:1px solid {border};border-radius:5px;background:{card}}}
+        QTableWidget{{background:{card};alternate-background-color:{bg};gridline-color:{grid};border:1px solid {border};selection-background-color:{soft};selection-color:{ink}}}
+        QHeaderView::section{{background:{grid};padding:6px;border:0;font-weight:600}} QSplitter::handle{{background:{border}}}
+        QMenuBar,QMenu{{background:{card};color:{ink}}} QMenuBar::item:selected,QMenu::item:selected{{background:{soft};color:{blue}}} QCheckBox{{spacing:6px}} QStatusBar{{background:{card};border-top:1px solid {border}}} QScrollArea{{border:0;background:{bg}}}
+        """)
+        self.set_state(self.state.text())
+        for p in self.plots:self.style_plot(p)
+        self.selection_busy=True
+        for i in range(self.table.rowCount()):
+            if self.table.item(i,0):self.table.item(i,0).setForeground(self.color(i))
+        self.selection_busy=False
+        self.render_live();self.render_random();self.graphs.refresh_all()
+        for item in self.empty_items.values():item.setColor(muted)
+    def style_plot(self,p):
+        fg="#b8cbe0" if self.dark else "#42566e";p.setBackground("#192739" if self.dark else "#ffffff")
+        for k in ("bottom","left"):
+            a=p.getAxis(k);a.setTextPen(fg);a.setPen("#536c84" if self.dark else "#a9b9ca");a.setTickFont(QtGui.QFont("Segoe UI",10))
+            a.setLabel(text=a.labelText,units=a.labelUnits,color=fg,**{"font-size":"10pt"})
+        title=p.plotItem.titleLabel;title.setText(title.text,color=fg,size="11pt")
+        if p.plotItem.legend is not None:p.plotItem.legend.setLabelTextColor(fg)
+    def navigate(self,i):
+        if 0<=i<len(self.PAGES):
+            self.pages.setCurrentIndex(i);self.heading.setText(self.PAGES[i]);self.spectrum_strip.setVisible(i in (0,1));self.toolbar_live.setVisible(i==0)
+    def page(self,scroll=False):
+        p=QtWidgets.QWidget();l=QtWidgets.QVBoxLayout(p);l.setContentsMargins(0,2,0,0);l.setSpacing(8)
+        if scroll:
+            s=QtWidgets.QScrollArea();s.setWidgetResizable(True);s.setWidget(p);self.pages.addWidget(s)
+        else:self.pages.addWidget(p)
+        return l
     def plot(self,title,y,x,color):
-        plot=pg.PlotWidget(background="w");plot.setTitle(title,color="#17243a",size="11pt");plot.setLabel("left",y);plot.setLabel("bottom",x);plot.showGrid(x=True,y=True,alpha=.2);plot.setMouseEnabled(x=True,y=True)
-        return plot,plot.plot(pen=pg.mkPen(color,width=1.5))
+        p=pg.PlotWidget(background="w",axisItems={"bottom":FormattedAxis(orientation="bottom"),"left":FormattedAxis(orientation="left")});p.setTitle(title,color="#182b40",size="11pt");p.setLabel("left",y);p.setLabel("bottom",x);p.showGrid(x=True,y=True,alpha=.16)
+        self.plots.append(p);self.style_plot(p);self.graphs.register(p,title or 'grid');return p,p.plot(pen=pg.mkPen(color,width=1.3))
+    def empty_plot(self,p,message):
+        item=pg.TextItem(message,color="#64748b",anchor=(.5,.5));item.setFont(QtGui.QFont("Segoe UI",10));p.addItem(item,ignoreBounds=True)
+        def position(*args):
+            x,y=p.viewRange();item.setPos(sum(x)/2,sum(y)/2)
+        p.sigRangeChanged.connect(position);position();self.empty_items[p]=item
+    def table_widget(self,cols):
+        t=QtWidgets.QTableWidget(0,len(cols));t.setHorizontalHeaderLabels(cols);t.verticalHeader().hide();t.setAlternatingRowColors(True);t.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectionBehavior.SelectRows)
+        t.horizontalHeader().setSectionResizeMode(QtWidgets.QHeaderView.ResizeMode.Stretch);t.setEditTriggers(QtWidgets.QAbstractItemView.EditTrigger.NoEditTriggers);t.verticalHeader().setDefaultSectionSize(27);return t
+    def make_live(self):
+        l=self.page();bar=self.live_controls
+        self.channel=QtWidgets.QComboBox();self.channel.addItem("CH001");self.channel.setSizeAdjustPolicy(QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon);self.channel.setMinimumContentsLength(7);self.channel.setMaximumWidth(132);self.channel.setToolTip("Focused channel for peak cursor and export")
+        self.layout_mode=QtWidgets.QComboBox();self.layout_mode.addItems(["Overlay","Grid"]);self.grid_size=QtWidgets.QComboBox();self.grid_size.addItems(["1","4","8","16"]);self.grid_size.setCurrentText("4")
+        self.grid_domain=QtWidgets.QComboBox();self.grid_domain.addItems(["Time waveform","FFT"]);self.prev_page=QtWidgets.QPushButton("‹");self.next_page=QtWidgets.QPushButton("›");self.prev_page.setToolTip("Previous page");self.next_page.setToolTip("Next page");self.prev_page.setFixedWidth(27);self.next_page.setFixedWidth(27);self.page_label=QtWidgets.QLabel("1 / 1");self.page_label.setMinimumWidth(34)
+        self.freeze=QtWidgets.QCheckBox("Freeze");self.export_btn=QtWidgets.QPushButton("Export CSV");self.autoscale=QtWidgets.QPushButton("Auto scale")
+        self.channel.setToolTip("Focus channel");self.layout_mode.setToolTip("Overlay or tiled grid");self.grid_size.setToolTip("Plots per page");self.grid_domain.setToolTip("Grid domain")
+        self.selection_label=QtWidgets.QLabel("0/0");self.selection_label.setToolTip("Selected / available channels")
+        for w in (self.channel,self.layout_mode,self.grid_size,self.grid_domain,self.prev_page,self.page_label,self.next_page,self.selection_label,self.freeze):bar.addWidget(w)
+        self.graph_actions=QtWidgets.QToolButton();self.graph_actions.setText("Graph");self.graph_actions.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup);am=QtWidgets.QMenu(self.graph_actions)
+        a=am.addAction("Auto scale");a.triggered.connect(self.autoscale.click);self.autoscale.hide()
+        self.export_action=am.addAction("Export FFT CSV…");self.export_action.triggered.connect(self.export_btn.click);self.export_btn.hide();self.export_btn.setParent(self.graph_actions);self.autoscale.setParent(self.graph_actions)
+        self.graph_actions.setMenu(am);bar.addWidget(self.graph_actions)
+        sp=QtWidgets.QSplitter();self.live_splitter=sp;sp.setChildrenCollapsible(False);sp.setHandleWidth(7);l.addWidget(sp,1);self.view_stack=QtWidgets.QStackedWidget();self.view_stack.setMinimumWidth(260);sp.addWidget(self.view_stack)
+        overlay_page=QtWidgets.QWidget();pl=QtWidgets.QVBoxLayout(overlay_page);pl.setContentsMargins(0,0,0,0);pl.setSpacing(8)
+        self.wave,self.wave_line=self.plot("Time waveform","Amplitude","Time (ms)",self.COLORS[0]);self.spec,self.spec_line=self.plot("FFT peak amplitude","Amplitude","Frequency (Hz)",self.COLORS[2])
+        self.trigger_marker=pg.InfiniteLine(angle=90,movable=False,pen=pg.mkPen("#c44949",width=1.5));self.wave.addItem(self.trigger_marker);self.trigger_marker.hide()
+        self.cursor_line=pg.InfiniteLine(angle=90,movable=True,pen=pg.mkPen("#64748b",style=QtCore.Qt.PenStyle.DashLine));self.spec.addItem(self.cursor_line)
+        pl.addWidget(self.wave,1);pl.addWidget(self.spec,1);self.view_stack.addWidget(overlay_page)
+        scroll=QtWidgets.QScrollArea(objectName="gridScroll");self.grid_scroll=scroll;scroll.viewport().setObjectName("gridViewport");scroll.setWidgetResizable(True);self.grid_widget=QtWidgets.QWidget(objectName="gridSurface");self.grid_layout=QtWidgets.QGridLayout(self.grid_widget);self.grid_layout.setContentsMargins(0,0,0,0);self.grid_layout.setSpacing(8);scroll.setWidget(self.grid_widget);self.view_stack.addWidget(scroll)
+        g=QtWidgets.QGroupBox("Channels / colour legend");gl=QtWidgets.QVBoxLayout(g);self.search=QtWidgets.QLineEdit();self.search.setPlaceholderText("Search channel or name");gl.addWidget(self.search)
+        row=QtWidgets.QHBoxLayout();self.all_btn=QtWidgets.QPushButton("Select all");self.none_btn=QtWidgets.QPushButton("None");row.addWidget(self.all_btn);row.addWidget(self.none_btn);gl.addLayout(row)
+        self.table=self.table_widget(["Channel","RMS","Min","Max","Peak"]);self.table.setTextElideMode(QtCore.Qt.TextElideMode.ElideNone);self.table.setWordWrap(False);self.table.setHorizontalScrollMode(QtWidgets.QAbstractItemView.ScrollMode.ScrollPerPixel)
+        hdr=self.table.horizontalHeader();hdr.setMinimumSectionSize(58);hdr.setSectionResizeMode(0,QtWidgets.QHeaderView.ResizeMode.Interactive);self.table.setColumnWidth(0,142)
+        for j in range(1,5):hdr.setSectionResizeMode(j,QtWidgets.QHeaderView.ResizeMode.Stretch)
+        self.channel_panel=g;g.setMinimumWidth(440);gl.setContentsMargins(8,8,8,8);gl.setSpacing(6);gl.addWidget(self.table);sp.addWidget(g);sp.setSizes([970,460]);sp.setStretchFactor(0,1);sp.setStretchFactor(1,0)
+        sp.setToolTip("Drag the divider to resize the channel panel")
+        bottom=QtWidgets.QHBoxLayout();self.cursor=QtWidgets.QCheckBox("Peak / FFT cursor");self.cursor.setChecked(True);self.cursor_value=QtWidgets.QLabel("—");bottom.addWidget(self.cursor);bottom.addWidget(self.cursor_value,1);l.addLayout(bottom)
+        self.cursor.toggled.connect(self.cursor_line.setVisible);self.cursor_line.sigPositionChangeFinished.connect(self.cursor_moved);self.search.textChanged.connect(self.filter_channels)
+        self.table.cellClicked.connect(lambda r,c:self.channel.setCurrentIndex(r));self.table.itemChanged.connect(self.selection_changed);self.all_btn.clicked.connect(lambda:self.set_all(True));self.none_btn.clicked.connect(lambda:self.set_all(False))
+        self.layout_mode.currentTextChanged.connect(self.selection_changed);self.grid_size.currentTextChanged.connect(self.selection_changed);self.grid_domain.currentTextChanged.connect(self.selection_changed)
+        self.prev_page.clicked.connect(lambda:self.change_page(-1));self.next_page.clicked.connect(lambda:self.change_page(1));self.channel.currentIndexChanged.connect(self.focus_changed)
+        self.export_btn.clicked.connect(self.export);self.autoscale.clicked.connect(self.auto_scale)
+        self.empty_plot(self.wave,"Connect and select channels");self.empty_plot(self.spec,"Waiting for waveform / FFT")
+        self.update_page_controls()
+    def selected(self):
+        return [i for i in range(self.table.rowCount()) if self.table.item(i,0) is not None and self.table.item(i,0).checkState()==QtCore.Qt.CheckState.Checked]
+    def color(self,i):
+        return QtGui.QColor.fromHsv((i*137+207)%360,190 if self.dark else 205,245 if self.dark else 185)
+    def set_all(self,yes):
+        self.selection_busy=True
+        for i in range(self.table.rowCount()):self.table.item(i,0).setCheckState(QtCore.Qt.CheckState.Checked if yes else QtCore.Qt.CheckState.Unchecked)
+        self.selection_busy=False;self.selection_changed()
+    def selection_changed(self,*args):
+        if self.selection_busy:return
+        if args and isinstance(args[0],QtWidgets.QTableWidgetItem) and args[0].column()!=0:return
+        self.page_number=0;self.update_page_controls();self.render_live()
+    def focus_changed(self,*args):
+        self.cursor_manual=False;self.render_live()
+    def update_page_controls(self):
+        ids=self.selected();grid=self.layout_mode.currentText()=="Grid";n=int(self.grid_size.currentText());pages=max(1,(len(ids)+n-1)//n);self.page_number=max(0,min(pages-1,self.page_number))
+        self.grid_size.setEnabled(grid);self.grid_domain.setEnabled(grid);self.prev_page.setEnabled(grid and self.page_number>0);self.next_page.setEnabled(grid and self.page_number+1<pages)
+        for w in (self.grid_size,self.grid_domain,self.prev_page,self.page_label,self.next_page):w.setVisible(grid)
+        self.page_label.setText(f"{self.page_number+1}/{pages}");self.selection_label.setText(f"{len(ids)}/{self.table.rowCount()}")
+        self.view_stack.setCurrentIndex(int(grid))
+    def change_page(self,delta):
+        self.page_number+=delta;self.update_page_controls();self.render_live()
+    def rebuild_grid(self,n):
+        if len(self.grid_plots)==n:return
+        for p,line in self.grid_plots:
+            self.grid_layout.removeWidget(p);self.plots.remove(p);self.graphs.unregister(p);p.deleteLater()
+        # QGridLayout retains row/column properties after widgets are removed.
+        for col in range(self.grid_layout.columnCount()):
+            self.grid_layout.setColumnStretch(col,0);self.grid_layout.setColumnMinimumWidth(col,0)
+        for row in range(self.grid_layout.rowCount()):
+            self.grid_layout.setRowStretch(row,0);self.grid_layout.setRowMinimumHeight(row,0)
+        self.grid_plots=[];cols={1:1,4:2,8:2,16:4}[n]
+        for i in range(n):
+            p,line=self.plot("","Amplitude","",self.COLORS[0]);self.graphs.set_key(p,f"Grid {i+1:02d}");p.setMinimumSize(175,142 if n==16 else 160);self.grid_layout.addWidget(p,i//cols,i%cols);self.grid_plots.append((p,line))
+        for col in range(cols):self.grid_layout.setColumnStretch(col,1)
+        for row in range((n+cols-1)//cols):self.grid_layout.setRowStretch(row,1)
+        self.grid_layout.invalidate();self.grid_widget.updateGeometry();self.grid_layout.activate()
+    def auto_scale(self):
+        for p in self.plots:p.enableAutoRange()
+        self.range_changed()
+    def limits(self,hz=None):
+        lo=float(self.range_low.value());hi=float(self.range_high.value())
+        if hz is not None:
+            hi=min(hi,float(hz[-1]))
+            if self.logfreq.isChecked():lo=max(lo,float(hz[1]))
+        elif self.logfreq.isChecked():lo=max(lo,1.)
+        return lo,hi
+    def spectrum_values(self,x,power=False):
+        return (10 if power else 20)*np.log10(np.maximum(x,1e-30)) if self.db.isChecked() else x
+    def range_changed(self,*args):
+        lo,hi=self.limits()
+        if hi<=lo:
+            if hasattr(self,"note"):self.note.setText("Frequency maximum must exceed minimum.")
+            return
+        self.spectrum_strip.setToolTip(f"FFT / PSD: {lo:g}–{hi:g} Hz | {'dB' if self.db.isChecked() else 'Linear amplitude'} | {'Log frequency' if self.logfreq.isChecked() else 'Linear frequency'}")
+        self.render_live();self.render_random()
+        if self.displayed is None:
+            for p in (self.spec,self.psd):
+                p.setLogMode(x=self.logfreq.isChecked(),y=False);p.setXRange(*(np.log10([lo,hi]) if self.logfreq.isChecked() else (lo,hi)),padding=0)
+    def set_spectrum_range(self,p,hz):
+        lo,hi=self.limits(hz)
+        p.setLogMode(x=self.logfreq.isChecked(),y=False)
+        if hi>lo:p.setXRange(*(np.log10([lo,hi]) if self.logfreq.isChecked() else (lo,hi)),padding=0)
+    def cursor_moved(self,*args):
+        self.cursor_manual=True;self.update_cursor()
+    def render_live(self):
+        if self.displayed is None:return
+        f,r,tr,*_=self.displayed;ids=self.selected();t=np.arange(f.data.shape[1])*1000/f.fs;hz=r["frequency"];a=r["amplitude"]
+        c=self.channel.currentIndex();c=c if c in ids else (ids[0] if ids else -1)
+        units={self.units[i] for i in ids};unit=next(iter(units)) if len(units)==1 else "Mixed units — use grid for comparison"
+        self.wave.setLabel("left",unit if ids else "Amplitude");self.spec.setLabel("left",("dB re 1 unit" if self.db.isChecked() else unit) if ids else "Amplitude");self.graphs.base_labels(self.wave);self.graphs.base_labels(self.spec)
+        self.empty_items[self.wave].setVisible(not ids);self.empty_items[self.spec].setVisible(not ids or a is None)
+        if self.layout_mode.currentText()=="Overlay":
+            for i in list(self.extra_curves):
+                if i not in ids or i==c:
+                    p,q=self.extra_curves.pop(i);self.wave.removeItem(p);self.spec.removeItem(q);self.graphs.forget(self.wave,p);self.graphs.forget(self.spec,q)
+            for i in ids:
+                if i==c:p,q=self.wave_line,self.spec_line
+                else:
+                    if i not in self.extra_curves:self.extra_curves[i]=(self.wave.plot(),self.spec.plot())
+                    p,q=self.extra_curves[i]
+                pen=pg.mkPen(self.color(i),width=1.15);p.setPen(pen);q.setPen(pen)
+                # Peak-preserving display reduction only. Cursor and CSV retain full-resolution spectrum.
+                tx,y=self.reduce_display(t,f.data[i]);self.graphs.data(self.wave,p,tx,y,f'CH{i+1:03d}',self.names[i])
+                if a is not None:self.graphs.data(self.spec,q,hz,a[i],f'CH{i+1:03d}',self.names[i],spectrum=True)
+                else:q.setData([],[]);self.graphs.forget(self.spec,q)
+            if c<0:self.wave_line.setData([],[]);self.spec_line.setData([],[]);self.graphs.forget(self.wave,self.wave_line);self.graphs.forget(self.spec,self.spec_line)
+            if tr is not None and f.first<=tr<f.first+f.data.shape[1]:self.trigger_marker.setValue((tr-f.first)*1000/f.fs);self.trigger_marker.show()
+            else:self.trigger_marker.hide()
+            self.set_spectrum_range(self.spec,hz)
+        else:
+            n=int(self.grid_size.currentText());self.rebuild_grid(n);chunk=ids[self.page_number*n:(self.page_number+1)*n];fft=self.grid_domain.currentText()=="FFT"
+            for k,(p,line) in enumerate(self.grid_plots):
+                if k>=len(chunk):p.setTitle("No selected channel");line.setData([],[]);self.graphs.forget(p,line);continue
+                i=chunk[k];self.graphs.set_key(p,f"Grid {self.grid_domain.currentText()} {k+1:02d}");p.setTitle(f"CH{i+1:03d} · {self.names[i]}" if self.names[i]!=f"CH{i+1:03d}" else f"CH{i+1:03d}",color="#b8cbe0" if self.dark else "#42566e",size="10pt")
+                line.setPen(pg.mkPen(self.color(i),width=1.2));p.setLabel("bottom","Frequency (Hz)" if fft else "Time (ms)");p.setLabel("left","dB re 1 unit" if fft and self.db.isChecked() else self.units[i]);self.graphs.base_labels(p);self.graphs.items[p]["base_title"]=p.plotItem.titleLabel.text
+                if fft:
+                    self.set_spectrum_range(p,hz)
+                    if a is not None:self.graphs.data(p,line,hz,a[i],f"CH{i+1:03d}",self.names[i],spectrum=True)
+                    else:line.setData([],[]);self.graphs.forget(p,line)
+                else:
+                    p.setLogMode(x=False,y=False);p.enableAutoRange(axis="x");tx,y=self.reduce_display(t,f.data[i]);self.graphs.data(p,line,tx,y,f"CH{i+1:03d}",self.names[i])
+        self.graphs.refresh_all()
+        if self.cursor.isChecked() and a is not None and c>=0:
+            if not self.cursor_manual:
+                log=self.spec.plotItem.ctrl.logXCheck.isChecked();lo,hi=self.spec.viewRange()[0];lo,hi=(10**lo,10**hi) if log else (lo,hi);mask=np.flatnonzero((hz>=lo)&(hz<=hi))
+                if len(mask):
+                    k=mask[np.argmax(a[c,mask])];x=hz[k];self.cursor_line.setValue(np.log10(max(x,1e-30)) if log else x)
+            self.update_cursor()
+        else:self.cursor_value.setText("—")
+        self.graphs.refresh_all()
+    @staticmethod
+    def reduce_display(t,y):
+        # Keep full resolution for ordinary blocks and exact extrema for larger ones.
+        if len(y)<=8192:return t,y
+        stride=int(np.ceil(len(y)/4096));n=len(y)//stride;v=y[:n*stride].reshape(n,stride)
+        a=np.argmin(v,axis=1)+np.arange(n)*stride;b=np.argmax(v,axis=1)+np.arange(n)*stride
+        idx=np.column_stack((np.minimum(a,b),np.maximum(a,b))).ravel();idx=np.r_[idx,np.arange(n*stride,len(y))]
+        return t[idx],y[idx]
+    def render_random(self,*args):
+        if self.displayed is None:return
+        f,r,*_=self.displayed;rc=self.random_channel.currentIndex();hz=r["frequency"]
+        if not 0<=rc<f.data.shape[0]:return
+        if r["psd"] is not None:
+            self.graphs.data(self.psd,self.psd_line,hz,r["psd"][rc],f"CH{rc+1:03d}",self.names[rc],spectrum=True,power=True);self.psd.setLabel("left","dB re 1 unit²/Hz" if self.db.isChecked() else self.units[rc]+"²/Hz");self.graphs.base_labels(self.psd);self.empty_items[self.psd].hide();self.set_spectrum_range(self.psd,hz)
+        if r.get("cross") is not None:
+            q=r["cross"]["bins"][rc];self.graphs.data(self.frf,self.frf_line,hz,np.hypot(q["h1_re"],q["h1_im"]),f"CH{rc+1:03d}",self.names[rc]);self.graphs.data(self.coherence,self.coherence_line,hz,q["coherence"],f"CH{rc+1:03d}",self.names[rc])
+            self.empty_items[self.frf].hide();self.empty_items[self.coherence].hide()
+        else:
+            self.frf_line.setData([],[]);self.coherence_line.setData([],[]);self.graphs.forget(self.frf,self.frf_line);self.graphs.forget(self.coherence,self.coherence_line);self.empty_items[self.frf].show();self.empty_items[self.coherence].show()
+        self.graphs.refresh_all();self.update_psd_cursor()
+    def make_random(self):
+        l=self.page();self.random_note=QtWidgets.QLabel("PSD is available during every run. Select Random / FRF in Acquisition setup for reference-based FRF and coherence.");self.random_note.setWordWrap(True);l.addWidget(self.random_note)
+        self.random_channel=QtWidgets.QComboBox();self.random_channel.addItem("CH001");l.addWidget(self.random_channel)
+        self.psd,self.psd_line=self.plot("Power spectral density","Amplitude²/Hz","Frequency (Hz)",self.COLORS[0]);self.frf,self.frf_line=self.plot("H1 transfer magnitude","Magnitude","Frequency (Hz)",self.COLORS[2]);self.coherence,self.coherence_line=self.plot("Coherence","0 – 1","Frequency (Hz)",self.COLORS[3])
+        l.addWidget(self.psd,1);row=QtWidgets.QHBoxLayout();row.addWidget(self.frf,1);row.addWidget(self.coherence,1);l.addLayout(row,1);self.coherence.setYRange(0,1.05,padding=0)
+        self.empty_plot(self.psd,'Connect to receive PSD');self.empty_plot(self.frf,'Select Random / FRF in setup');self.empty_plot(self.coherence,'Reference signal required');self.random_channel.currentIndexChanged.connect(self.psd_focus)
+        self.psd_cursor=pg.InfiniteLine(angle=90,movable=True,pen=pg.mkPen("#64748b",style=QtCore.Qt.PenStyle.DashLine));self.psd.addItem(self.psd_cursor);self.psd_cursor.sigPositionChangeFinished.connect(self.psd_cursor_moved)
+        bottom=QtWidgets.QHBoxLayout();self.psd_cursor_enabled=QtWidgets.QCheckBox("Peak / PSD cursor");self.psd_cursor_enabled.setChecked(True);self.psd_readout=QtWidgets.QLabel("—");bottom.addWidget(self.psd_cursor_enabled);bottom.addWidget(self.psd_readout,1);l.addLayout(bottom);self.psd_cursor_enabled.toggled.connect(self.psd_cursor.setVisible)
+    def psd_focus(self,*args):
+        self.psd_manual=False;self.render_random()
+    def psd_cursor_moved(self,*args):
+        self.psd_manual=True;self.update_psd_cursor()
+    def update_psd_cursor(self):
+        if self.displayed is None or not self.psd_cursor_enabled.isChecked():return
+        f,r,*_=self.displayed;c=self.random_channel.currentIndex();hz=r["frequency"]
+        if r["psd"] is None or not 0<=c<f.data.shape[0]:return
+        v=r["psd"][c];log=self.psd.plotItem.ctrl.logXCheck.isChecked()
+        if not self.psd_manual:
+            a,b=self.psd.viewRange()[0];a,b=(10**a,10**b) if log else (a,b);mask=np.flatnonzero((hz>=a)&(hz<=b))
+            if len(mask):self.psd_cursor.setValue(np.log10(max(hz[mask[np.argmax(v[mask])]],1e-30)) if log else hz[mask[np.argmax(v[mask])]])
+        x=10**self.psd_cursor.value() if log else self.psd_cursor.value();k=int(np.argmin(np.abs(hz-x)));self.psd_readout.setText(f"CH{c+1:03d}  •  {hz[k]:,.2f} Hz  |  {v[k]:.5g} {self.units[c]}²/Hz")
+    def make_sine(self):
+        l=self.page();self.sine_note=QtWidgets.QLabel("Select Swept sine before connecting. A clean reference is required; the current simulator generates fixed tones.");self.sine_note.setWordWrap(True);l.addWidget(self.sine_note)
+        self.sine_channel=QtWidgets.QComboBox();self.sine_channel.addItem("CH001");l.addWidget(self.sine_channel)
+        self.sine_plot,self.sine_line=self.plot("Fundamental peak amplitude vs tracked frequency","Amplitude","Frequency (Hz)",self.COLORS[0]);self.sine_phase,self.sine_phase_line=self.plot("Relative phase","Degrees","Frequency (Hz)",self.COLORS[1])
+        l.addWidget(self.sine_plot,1);l.addWidget(self.sine_phase,1);self.sine_values=QtWidgets.QLabel("No valid tracking result");l.addWidget(self.sine_values)
+        self.empty_plot(self.sine_plot,'Select Swept sine and connect');self.empty_plot(self.sine_phase,'Waiting for valid reference')
+    def make_shock(self):
+        l=self.page();self.shock_note=QtWidgets.QLabel("Select Transient / SRS before connecting. Captures one configured channel from the simulator trigger onward. Pre-trigger recording is not implemented.");self.shock_note.setWordWrap(True);l.addWidget(self.shock_note)
+        self.event_wave,self.event_wave_line=self.plot("Triggered event waveform","Acceleration","Time after trigger (s)",self.COLORS[0]);self.srs,self.srs_line=self.plot("Shock response spectrum — absolute acceleration","Amplitude","Natural frequency (Hz)",self.COLORS[2])
+        self.srs_residual=self.srs.plot(pen=pg.mkPen(self.COLORS[1],width=1.3));self.srs.addLegend();self.srs.plotItem.legend.addItem(self.srs_line,"Primary maximax");self.srs.plotItem.legend.addItem(self.srs_residual,"Residual maximax");self.graphs.items[self.srs]["base_legend"]=True
+        self.srs.setLogMode(x=True,y=False);l.addWidget(self.event_wave,1);l.addWidget(self.srs,1);self.shock_values=QtWidgets.QLabel("Awaiting trigger");l.addWidget(self.shock_values)
+        self.empty_plot(self.event_wave,'Select Transient / SRS and trigger');self.empty_plot(self.srs,'Waiting for triggered event')
+    def spin(self,lo,hi,value,decimals=0):
+        s=QtWidgets.QDoubleSpinBox() if decimals else QtWidgets.QSpinBox();s.setRange(lo,hi)
+        if decimals:s.setDecimals(decimals)
+        s.setValue(value);return s
+    def make_setup(self):
+        l=self.page(scroll=True);g=QtWidgets.QGroupBox("Source connection");form=QtWidgets.QFormLayout(g);self.host=QtWidgets.QLineEdit("127.0.0.1");self.port=self.spin(1,65535,5501)
+        form.addRow("Transport",QtWidgets.QLabel("TCP • VIB1 Float32"));form.addRow("Simulator IP",self.host);form.addRow("Port",self.port);l.addWidget(g)
+        g=QtWidgets.QGroupBox("Analysis configuration");f=QtWidgets.QFormLayout(g);self.analysis=QtWidgets.QComboBox();self.analysis.addItems(["Live / FFT","Random / FRF","Swept sine","Transient / SRS"])
+        self.fft=QtWidgets.QComboBox();self.fft.addItems(["512","1024","2048","4096","8192","16384","32768"]);self.fft.setCurrentText("2048")
+        self.overlap=self.spin(0,90,0);self.overlap.setSuffix(" %");self.window=QtWidgets.QComboBox();self.window.addItems(["Rectangular","Hann","Blackman","Exponential","Kaiser"]);self.window.setCurrentIndex(1)
+        self.avg=self.spin(1,1000,1);self.mode=QtWidgets.QComboBox();self.mode.addItems(["Linear","Exponential","Peak hold"]);self.reference=self.spin(1,160,1)
+        for name,w in [("Run mode",self.analysis),("FFT length",self.fft),("Overlap",self.overlap),("Window",self.window),("Averages",self.avg),("Average mode",self.mode),("Reference / event channel",self.reference)]:f.addRow(name,w)
+        l.addWidget(g);self.analysis.currentTextChanged.connect(self.mode_changed)
+        row=QtWidgets.QHBoxLayout();l.addLayout(row);self.sine_group=QtWidgets.QGroupBox("Sine tracking");sf=QtWidgets.QFormLayout(self.sine_group);self.sine_lo=self.spin(1,20000,500,1);self.sine_hi=self.spin(2,25000,2000,1);self.sine_band=self.spin(.1,10000,40,1);self.sine_band_mode=QtWidgets.QComboBox();self.sine_band_mode.addItems(["Fixed Hz","Percent of frequency"])
+        for k,v in [("Min frequency (Hz)",self.sine_lo),("Max frequency (Hz)",self.sine_hi),("Bandwidth",self.sine_band),("Bandwidth mode",self.sine_band_mode)]:sf.addRow(k,v)
+        row.addWidget(self.sine_group,1)
+        self.shock_group=QtWidgets.QGroupBox("Transient capture / SRS");sh=QtWidgets.QFormLayout(self.shock_group);self.damping=self.spin(1,99,5,1);self.shock_lo=self.spin(1,19999,100,1);self.shock_hi=self.spin(2,20000,10000,1);self.div=QtWidgets.QComboBox();self.div.addItems(["1","3","6","12","24"]);self.div.setCurrentText("6");self.duration=self.spin(.05,5,.2,2)
+        for k,v in [("Damping (%)",self.damping),("Min frequency (Hz)",self.shock_lo),("Max frequency (Hz)",self.shock_hi),("Bands per octave",self.div),("Post-trigger seconds",self.duration)]:sh.addRow(k,v)
+        row.addWidget(self.shock_group,1);l.addStretch()
+        self.setup_controls=[self.host,self.port,self.analysis,self.fft,self.overlap,self.window,self.avg,self.mode,self.reference,self.sine_lo,self.sine_hi,self.sine_band,self.sine_band_mode,self.damping,self.shock_lo,self.shock_hi,self.div,self.duration]
+        self.mode_changed(self.analysis.currentText())
+    def mode_changed(self,mode):
+        self.sine_group.setVisible(mode=="Swept sine");self.shock_group.setVisible(mode=="Transient / SRS")
+        self.reference.setEnabled(mode!="Live / FFT")
+        if mode=="Random / FRF" and self.mode.currentIndex()==2:self.mode.setCurrentIndex(0)
+    def make_channels(self):
+        l=self.page();lab=QtWidgets.QLabel("Configure channel labels, direction, engineering unit, gain and offset before connection. Engineering value = input × gain + offset. Simulator triggers are evaluated before workstation calibration.");lab.setWordWrap(True);l.addWidget(lab)
+        bar=QtWidgets.QHBoxLayout();self.save_channels=QtWidgets.QPushButton("Export channel CSV");self.load_channels=QtWidgets.QPushButton("Import channel CSV");bar.addWidget(self.load_channels);bar.addWidget(self.save_channels);bar.addStretch();l.addLayout(bar)
+        self.config=self.table_widget(["Channel","Name","Direction","Unit","Gain","Offset"]);self.config.setEditTriggers(QtWidgets.QAbstractItemView.EditTrigger.DoubleClicked|QtWidgets.QAbstractItemView.EditTrigger.EditKeyPressed);self.config.setRowCount(160)
+        for i in range(160):
+            for j,value in enumerate([f"CH{i+1:03d}",f"CH{i+1:03d}","+X","g","1","0"]):
+                item=QtWidgets.QTableWidgetItem(value)
+                if j==0:item.setFlags(item.flags()&~QtCore.Qt.ItemFlag.ItemIsEditable)
+                self.config.setItem(i,j,item)
+        l.addWidget(self.config,1);self.save_channels.clicked.connect(self.channel_export);self.load_channels.clicked.connect(self.channel_import)
+    def channel_export(self):
+        path,_=QtWidgets.QFileDialog.getSaveFileName(self,"Save channel configuration","channels.csv","CSV (*.csv)")
+        if path:
+            try:
+                with open(path,"w",newline="",encoding="utf-8") as f:
+                    wr=csv.writer(f);wr.writerow(["channel","name","direction","unit","gain","offset"]);wr.writerows(self.channel_rows())
+            except (OSError,ValueError) as e:self.note.setText(str(e))
+    def channel_rows(self):
+        rows=[[self.config.item(i,j).text() for j in range(6)] for i in range(160)]
+        for i,r in enumerate(rows):
+            if r[0]!=f"CH{i+1:03d}" or not r[1].strip() or r[2] not in ("+X","-X","+Y","-Y","+Z","-Z") or not r[3].strip() or not all(np.isfinite(float(v)) and abs(float(v))<=1e20 for v in r[4:]):raise ValueError(f"Invalid channel configuration row {i+1}")
+        return rows
+    def channel_import(self):
+        path,_=QtWidgets.QFileDialog.getOpenFileName(self,"Load channel configuration","","CSV (*.csv)")
+        if not path:return
+        try:
+            with open(path,newline="",encoding="utf-8-sig") as f:rows=list(csv.reader(f))
+            if rows[0]!=["channel","name","direction","unit","gain","offset"] or len(rows)!=161:raise ValueError("Expected exported 160-channel CSV")
+            rows=rows[1:]
+            for i,r in enumerate(rows):
+                if len(r)!=6 or r[0]!=f"CH{i+1:03d}" or not r[1].strip() or r[2] not in ("+X","-X","+Y","-Y","+Z","-Z") or not r[3].strip() or not all(np.isfinite(float(v)) and abs(float(v))<=1e20 for v in r[4:]):raise ValueError(f"Invalid channel row {i+1}")
+            for i,r in enumerate(rows):
+                for j,v in enumerate(r[1:],1):self.config.item(i,j).setText(v)
+            self.note.setText("Channel configuration imported.")
+        except (OSError,ValueError,IndexError) as e:self.note.setText(str(e))
+    def make_diagnostics(self):
+        l=self.page();g=QtWidgets.QGroupBox("Stream health");f=QtWidgets.QFormLayout(g);self.diag={}
+        for k in ("Run","Sequence","First sample","Next sample","DSP blocks","Missing samples","Invalid blocks","Display frames replaced","Observed payload rate","Current analysis"):
+            lab=QtWidgets.QLabel("—");f.addRow(k,lab);self.diag[k]=lab
+        l.addWidget(g);g=QtWidgets.QGroupBox("Simulator trigger history (latest 1,000 events)");gl=QtWidgets.QVBoxLayout(g);self.event_table=self.table_widget(["Run","Sample index","Time (s)"]);gl.addWidget(self.event_table);l.addWidget(g,1)
     def buttons(self,running):
         self.connect_btn.setEnabled(not running);self.disconnect_btn.setEnabled(running)
-        for w in self.config_controls:w.setEnabled(not running)
-        self.export_btn.setEnabled(self.frame is not None)
+        for w in self.setup_controls:w.setEnabled(not running)
+        self.config.setEnabled(not running);self.load_channels.setEnabled(not running)
+        self.export_btn.setEnabled(self.displayed is not None);self.export_action.setEnabled(self.export_btn.isEnabled())
+        if hasattr(self,"menus"):self.menus.sync(running)
+        if not running:self.mode_changed(self.analysis.currentText())
     def connect_source(self):
         if self.worker and self.worker.isRunning():return
-        self.frame=None;self.fault=False;self.state.setText("CONNECTING");self.note.setText("Opening TCP waveform stream...");self.buttons(True)
-        self.worker=Receiver(self.host.text().strip(),self.port.value(),int(self.fft.currentText()),self.overlap.value(),self.window.currentIndex(),self.avg.value(),self.mode.currentIndex(),self.dll,self)
+        try:
+            rows=self.channel_rows();settings={"analysis":self.analysis.currentText(),"reference":self.reference.value()-1,"sine":(self.sine_lo.value(),self.sine_hi.value(),self.sine_band.value(),self.sine_band_mode.currentIndex()),"shock":(self.damping.value()/100,self.shock_lo.value(),self.shock_hi.value(),int(self.div.currentText()),self.duration.value())}
+            if settings["analysis"]=="Random / FRF" and self.mode.currentIndex()==2:raise ValueError("FRF requires linear or exponential averaging")
+            if settings["analysis"]=="Swept sine" and self.sine_lo.value()>=self.sine_hi.value():raise ValueError("Sine frequency range is invalid")
+            if settings["analysis"]=="Transient / SRS" and self.shock_lo.value()>=self.shock_hi.value():raise ValueError("SRS frequency range is invalid")
+            cal=[(float(r[4]),float(r[5])) for r in rows]
+        except ValueError as exc:self.note.setText(str(exc));return
+        if self.worker:self.worker.deleteLater()
+        self.names=[r[1] for r in rows];self.units=[r[3] for r in rows];self.frame=None;self.displayed=None;self.fault=False;self.sine_history=[];self.last_sine=None;self.event_table.setRowCount(0);self.freeze.setChecked(False)
+        for p,q in self.extra_curves.values():self.wave.removeItem(p);self.spec.removeItem(q)
+        self.extra_curves.clear();self.graphs.clear_data()
+        for p,line in self.grid_plots:line.setData([],[])
+        for item in self.empty_items.values():item.show()
+        self.cursor_manual=False;self.psd_manual=False
+        for line in (self.wave_line,self.spec_line,self.psd_line,self.frf_line,self.coherence_line,self.sine_line,self.sine_phase_line,self.event_wave_line,self.srs_line,self.srs_residual):line.setData([],[])
+        self.trigger_marker.hide();self.set_state("CONNECTING");self.note.setText("Opening TCP waveform stream...");self.buttons(True)
+        self.worker=Receiver(self.host.text().strip(),self.port.value(),int(self.fft.currentText()),self.overlap.value(),self.window.currentIndex(),self.avg.value(),self.mode.currentIndex(),self.dll,self,settings,cal)
         self.worker.online.connect(self.online);self.worker.failure.connect(self.error);self.worker.finished.connect(self.ended);self.worker.start()
     def online(self,c,fs,b):
-        self.channels=c;self.channel.clear();self.channel.addItems([f"CH{i+1:03d}" for i in range(c)])
+        self.channels=c;names=[f"CH{i+1:03d}" if self.names[i]==f"CH{i+1:03d}" else f"CH{i+1:03d} • {self.names[i]}" for i in range(c)]
+        self.selection_busy=True
+        for selector in (self.channel,self.random_channel,self.sine_channel):selector.clear();selector.addItems(names)
         self.table.setRowCount(c)
         for i in range(c):
-            for j in range(5):self.table.setItem(i,j,QtWidgets.QTableWidgetItem(f"CH{i+1:03d}" if j==0 else "—"))
-        self.metrics["Channels"].setText(str(c));self.metrics["Sample rate"].setText(f"{fs/1000:g} kHz");self.metrics["Input rate"].setText(f"{c*fs*4/1e6:.2f} MB/s");self.state.setText("CONNECTED");self.note.setText(f"TCP connected • {b} samples per channel per block • synthetic source")
-    def error(self,msg):self.fault=True;self.state.setText("FAULT / STALE");self.note.setText(msg)
+            for j in range(5):
+                item=QtWidgets.QTableWidgetItem(names[i] if j==0 else "—")
+                if j==0:
+                    item.setFlags(item.flags()|QtCore.Qt.ItemFlag.ItemIsUserCheckable);item.setCheckState(QtCore.Qt.CheckState.Checked if (i in self.saved_selection if self.saved_selection is not None else i==0) else QtCore.Qt.CheckState.Unchecked);item.setForeground(self.color(i));item.setToolTip(names[i])
+                self.table.setItem(i,j,item)
+        # Keep complete IDs and names accessible at smaller widths through horizontal scrolling.
+        self.table.setColumnWidth(0,142) # Full channel ID; long custom names available in tooltip / resizable column.
+        self.selection_busy=False;self.selection_changed()
+        self.filter_channels(self.search.text())
+        self.metrics["Channels"].setText(str(c));self.metrics["Sample rate"].setText(f"{fs/1000:g} kHz");self.status_details.setText(f"{c} ch · {fs/1000:g} kHz");self.metrics["Input rate"].setText(f"{c*fs*4/1e6:.2f} MB/s");self.set_state("CONNECTED");self.note.setText(f"TCP simulator • {b} samples/channel per block • {self.analysis.currentText()}")
+    def error(self,msg):self.fault=True;self.set_state("FAULT / STALE");self.note.setText(msg)
     def ended(self):
         self.buttons(False)
-        if not self.fault:self.state.setText("DISCONNECTED / STALE");self.note.setText("Disconnected; last displayed data is stale.")
+        if not self.fault:self.set_state("DISCONNECTED / STALE");self.note.setText("Disconnected; displayed data is stale.")
     def disconnect_source(self):
         if self.worker:self.worker.stop()
+    def filter_channels(self,text):
+        for i in range(self.table.rowCount()):self.table.setRowHidden(i,text.casefold() not in self.table.item(i,0).text().casefold())
+    def update_cursor(self,*args):
+        if self.displayed is None:return
+        f,r,*_=self.displayed;ids=self.selected()
+        if r["amplitude"] is None or not ids:return
+        c=self.channel.currentIndex();c=c if c in ids else ids[0]
+        x=10**self.cursor_line.value() if self.spec.plotItem.ctrl.logXCheck.isChecked() else self.cursor_line.value()
+        k=int(np.argmin(np.abs(r["frequency"]-x)));v=r["amplitude"][c,k]
+        suffix=f" | {self.spectrum_values(np.array([v]))[0]:.2f} dB" if self.db.isChecked() else ""
+        self.cursor_value.setText(f"CH{c+1:03d}  •  {r['frequency'][k]:,.2f} Hz  |  {v:.5g} {self.units[c]}"+suffix)
     def tick(self):
         if not self.worker:return
         value=self.worker.latest.take()
         if value is not None:self.frame=value
         if self.frame is None:return
-        f,r,trigger,count,elapsed=self.frame;self.metrics["Blocks"].setText(f"{count:,}");self.metrics["Trigger sample"].setText("—" if trigger is None else f"{trigger:,}");self.export_btn.setEnabled(r["amplitude"] is not None)
-        if self.freeze.isChecked():return
-        c=self.channel.currentIndex()
-        if c<0 or c>=f.data.shape[0] or self.table.rowCount()!=f.data.shape[0]:return
-        x=f.data[c];self.wave_line.setData(np.arange(len(x))*1000/f.fs,x)
-        if r["amplitude"] is not None:self.spec_line.setData(r["frequency"],r["amplitude"][c]);self.psd_line.setData(r["frequency"],r["psd"][c])
+        f,r,tr,count,elapsed=self.frame;self.metrics["Blocks"].setText(f"{count:,}");self.metrics["Trigger sample"].setText("—" if tr is None else f"{tr:,}")
         if value is not None:
+            s=r["info"].stream
+            vals=[f.run,f.seq,f.first,s.next_sample,s.processed_blocks,s.missing_samples,s.invalid_blocks,self.worker.latest.replaced,f"{count*f.data.nbytes/max(elapsed,.001)/1e6:.2f} MB/s",self.analysis.currentText()]
+            for lab,v in zip(self.diag.values(),vals):lab.setText(str(v))
+            events=r.get("events",())
+            if len(events)!=self.event_table.rowCount() or (events and self.event_table.item(len(events)-1,1).text()!=str(events[-1][1])):
+                self.event_table.setRowCount(len(events))
+                for i,e in enumerate(events):
+                    for j,v in enumerate(e):self.event_table.setItem(i,j,QtWidgets.QTableWidgetItem(str(v) if j<2 else f"{v:.6f}"))
+            if r.get("sine") is not None:
+                info,rows=r["sine"]
+                if self.last_sine!=info.next_sample:self.sine_history.append((info.frequency_hz,rows));self.sine_history=self.sine_history[-2000:];self.last_sine=info.next_sample
+        if self.freeze.isChecked():return
+        self.displayed=self.frame;self.export_btn.setEnabled(r["amplitude"] is not None);self.export_action.setEnabled(self.export_btn.isEnabled())
+        if self.table.rowCount()!=f.data.shape[0]:return
+        self.render_live();self.render_random()
+        if r.get("sine") is not None:
+            self.empty_items[self.sine_plot].hide();self.empty_items[self.sine_phase].hide()
+            info,rows=r["sine"];k=self.sine_channel.currentIndex();x=rows[k];self.sine_values.setText(f"{info.frequency_hz:.2f} Hz | Fundamental RMS {x['fundamental_rms']:.5g} | Broadband RMS {x['broadband_rms']:.5g} | Transmissibility {x['transmissibility']:.4g}")
+            self.graphs.data(self.sine_plot,self.sine_line,[a for a,b in self.sine_history],[b[k]["fundamental_peak"] for a,b in self.sine_history],f"CH{k+1:03d}",self.names[k],symbol="o",symbolSize=3)
+            self.graphs.data(self.sine_phase,self.sine_phase_line,[a for a,b in self.sine_history],[np.degrees(b[k]["phase_rad"]) for a,b in self.sine_history],f"CH{k+1:03d}",self.names[k],symbol="o",symbolSize=3)
+        elif self.analysis.currentText()=="Swept sine":self.empty_items[self.sine_plot].show();self.empty_items[self.sine_phase].show();self.sine_values.setText("Awaiting valid reference");self.sine_line.setData([],[]);self.sine_phase_line.setData([],[]);self.graphs.forget(self.sine_plot,self.sine_line);self.graphs.forget(self.sine_phase,self.sine_phase_line)
+        if r.get("shock") is not None:
+            self.empty_items[self.event_wave].hide();self.empty_items[self.srs].hide()
+            i,hz,bins,raw=r["shock"];self.graphs.data(self.event_wave,self.event_wave_line,np.arange(len(raw))/f.fs,raw,"event","Triggered waveform");self.graphs.data(self.srs,self.srs_line,hz,bins["primary_maximax"],"primary","Primary maximax");self.graphs.data(self.srs,self.srs_residual,hz,bins["residual_maximax"],"residual","Residual maximax");self.shock_values.setText(f"{'FINAL' if i.state==2 else 'PRELIMINARY'} | Trigger {i.trigger_sample:,} | Samples {i.accepted_samples:,}")
+        if value is not None:
+            self.selection_busy=True
             for i,s in enumerate(r["stats"]):
                 for j,k in enumerate(("rms","minimum","maximum","peak"),1):self.table.item(i,j).setText(f"{s[k]:.5g}")
+            self.selection_busy=False
+        self.graphs.refresh_all()
     def export(self):
-        if self.frame is None:return
-        f,r,*_=self.frame
-        if r["amplitude"] is None:return
+        if self.displayed is None:return
+        f,r,*_=self.displayed
         c=self.channel.currentIndex()
-        if c<0:return
-        path,_=QtWidgets.QFileDialog.getSaveFileName(self,"Export FFT snapshot",f"CH{c+1:03d}_sample{f.first}.csv","CSV (*.csv)")
+        if r["amplitude"] is None or not 0<=c<f.data.shape[0]:return
+        path,_=QtWidgets.QFileDialog.getSaveFileName(self,"Export displayed FFT snapshot",f"CH{c+1:03d}_sample{f.first}.csv","CSV (*.csv)")
         if not path:return
         try:
             with open(path,"w",newline="",encoding="utf-8") as file:
-                writer=csv.writer(file);writer.writerow(["run_id","waveform_block_first_sample","fft_window_first_sample","channel","frequency_hz","peak_amplitude","psd"])
-                for hz,a,p in zip(r["frequency"],r["amplitude"][c],r["psd"][c]):writer.writerow([f.run,f.first,r["info"].window_first,c+1,hz,a,p])
+                writer=csv.writer(file);writer.writerow(["run_id","waveform_block_first_sample","fft_window_first_sample","channel","frequency_hz","peak_amplitude","psd","unit"])
+                for hz,a,p in zip(r["frequency"],r["amplitude"][c],r["psd"][c]):writer.writerow([f.run,f.first,r["info"].window_first,c+1,hz,a,p,self.units[c]])
         except OSError as e:self.note.setText(str(e))
     def closeEvent(self,event):
         if self.worker and self.worker.isRunning():
