@@ -24,6 +24,7 @@ jobs:
       - run: python tests/test_sine_dll.py
       - run: python tests/test_shock_dll.py
       - run: python tests/test_octave_dll.py
+      - run: python tests/test_filters_dll.py
       - uses: actions/upload-artifact@v4
         with:
           name: vibration-engine-windows-x64
