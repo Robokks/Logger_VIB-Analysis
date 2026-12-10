@@ -133,3 +133,5 @@ Run #107: 128-channel fixed, swept sine, random tests passed; both slow-disk/slo
 Recording fault-path hardening: a final flush/checkpoint failure reports FAULT, not COMPLETE; stop waits for receiver/writer shutdown; full TCP CRC/sequence error regression verifies no ACK for faulty frame and preservation of committed prefix. Windows tests pending; no merge.
 
 Network Streams stand-in test follow-up (Run #109 ARMED timeout): pace synthetic endpoint, explicitly wait for arm acknowledgement before fire, inject disconnect during active capture, compare exact samples from recorded first index and cumulative ACKs. Diagnostic context added to failures. Actual NI endpoints remain NOT RUN.
+
+Review 793e646: Run 112 Network Streams test timed out with received=2/writer=1, no transport error. Eager TDMS import before worker launch; deterministic stand-in contract tests use actual Pipeline, strict ACK gates and three disconnect locations without Qt/DSP scheduling dependence. Real 128-channel Qt/DSP regressions retained. UTC/local capture start timestamps added to event.json (workstation clock, not hardware timestamp). Windows verification pending.
