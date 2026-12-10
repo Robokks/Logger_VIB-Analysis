@@ -15,17 +15,24 @@ class Pipeline:
             try:q.put(item,timeout=.1);return True
             except queue.Full:pass
         return False
+    def connect(self):
+        if self.o.settings.get("transport")=="Network Streams":
+            from network_stream_transport import NetworkStreamsTransport
+            return NetworkStreamsTransport(self.o.host,self.o.settings.get("ns_port"),self.o.settings.get("ns_data","data/writer"),self.o.settings.get("ns_ack","ack/reader"))
+        return socket.create_connection((self.o.host,self.o.port),timeout=3)
     def read(self):
         o=self.o;reliable=o.settings.get("reliable",False);continuity=Continuity();deadline=None
         try:
             while not o.stop_flag.is_set() and not self.writer_done.is_set():
                 try:
-                    with socket.create_connection((o.host,o.port),timeout=3) as sock:
+                    with self.connect() as sock:
                         with o.guard:o.sock=sock
                         sock.settimeout(10 if reliable else 3)
                         if reliable:hello(sock,self.run_id,self.next_seq,self.next_index)
                         while not o.stop_flag.is_set() and not self.writer_done.is_set():
-                            f=receive(sock);continuity.check(f);self.received+=1;deadline=None
+                            f=receive(sock)
+                            if reliable and (not f.run or self.run_id not in (0,f.run) or f.seq!=self.next_seq or f.first!=self.next_index):raise ValueError("Replay response does not match acknowledged sample index")
+                            continuity.check(f);self.received+=1;deadline=None
                             token=threading.Event()
                             if not self.put(self.raw,(f,token)):return
                             if reliable:
@@ -69,7 +76,7 @@ class Pipeline:
                         try:
                             if cmd=="arm":
                                 if o.capture and o.capture.state in ("ARMED","CAPTURING"):raise ValueError("Recording already active")
-                                o.capture=EventCapture(c=c,fs=f.fs,durable=o.settings.get("reliable",False),**value);o.capture_status=o.capture.status()
+                                o.capture=EventCapture(c=c,fs=f.fs,durable=o.settings.get("reliable",False),source=o.settings.get("transport","TCP VIB1"),**value);o.capture_status=o.capture.status()
                             elif cmd=="fire":manual=True
                             elif cmd=="cancel" and o.capture:o.capture.cancel();o.capture_status=o.capture.status()
                         except (ValueError,OSError) as exc:o.capture_status=("FAULT",0,0,str(exc))

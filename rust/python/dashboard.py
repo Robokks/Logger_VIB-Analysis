@@ -456,7 +456,9 @@ class Dashboard(QtWidgets.QMainWindow):
         s.setValue(value);return s
     def make_setup(self):
         l=self.page(scroll=True);g=QtWidgets.QGroupBox("Source connection");form=QtWidgets.QFormLayout(g);self.host=QtWidgets.QLineEdit("127.0.0.1");self.port=self.spin(1,65535,5501);self.reliable=QtWidgets.QCheckBox("Acknowledged TCP replay (matching sender required)")
-        form.addRow("Transport",QtWidgets.QLabel("TCP • VIB1 Float32"));form.addRow("Simulator IP",self.host);form.addRow("Port",self.port);form.addRow("Reliable TCP",self.reliable);l.addWidget(g)
+        self.transport=QtWidgets.QComboBox();self.transport.addItems(["TCP VIB1","Network Streams"]);self.ns_port=self.spin(0,65535,0);self.ns_data=QtWidgets.QLineEdit("data/writer");self.ns_ack=QtWidgets.QLineEdit("ack/reader")
+        form.addRow("Transport",self.transport);form.addRow("Source IP",self.host);form.addRow("TCP port",self.port);form.addRow("Reliable TCP",self.reliable);form.addRow("NS port (0=locator)",self.ns_port);form.addRow("NS waveform writer URL",self.ns_data);form.addRow("NS ACK reader URL",self.ns_ack);l.addWidget(g)
+        self.transport.currentTextChanged.connect(self.transport_changed);self.transport_changed()
         g=QtWidgets.QGroupBox("Analysis configuration");f=QtWidgets.QFormLayout(g);self.analysis=QtWidgets.QComboBox();self.analysis.addItems(["Live / FFT","Random / FRF","Swept sine","Transient / SRS"])
         self.fft=QtWidgets.QComboBox();self.fft.addItems(["512","1024","2048","4096","8192","16384","32768"]);self.fft.setCurrentText("2048");self.fft.setEditable(True);self.fft.setToolTip("Even FFT length 200–32768 (100–16384 spectral lines)")
         self.overlap=self.spin(0,90,0);self.overlap.setSuffix(" %");self.window=QtWidgets.QComboBox();self.window.addItems(["Rectangular","Hann","Blackman","Exponential","Kaiser"]);self.window.setCurrentIndex(1)
@@ -469,8 +471,12 @@ class Dashboard(QtWidgets.QMainWindow):
         self.shock_group=QtWidgets.QGroupBox("Transient capture / SRS");sh=QtWidgets.QFormLayout(self.shock_group);self.damping=self.spin(1,99,5,1);self.shock_lo=self.spin(1,19999,100,1);self.shock_hi=self.spin(2,20000,10000,1);self.div=QtWidgets.QComboBox();self.div.addItems(["1","3","6","12","24"]);self.div.setCurrentText("6");self.duration=self.spin(.05,60,.2,2);self.shock_lp=self.spin(0,100000,0,1);self.shock_hp=self.spin(0,100000,0,1);self.shock_dc=QtWidgets.QCheckBox();self.shock_trend=QtWidgets.QCheckBox();self.shock_all=QtWidgets.QCheckBox("Calculate SRS for every source channel")
         for k,v in [("Damping (%)",self.damping),("Min frequency (Hz)",self.shock_lo),("Max frequency (Hz)",self.shock_hi),("Bands per octave",self.div),("Post-trigger seconds",self.duration),("Low-pass Hz (0 off)",self.shock_lp),("Band-pass lower Hz (0 off)",self.shock_hp),("Remove DC",self.shock_dc),("Remove linear trend",self.shock_trend),("SRS all channels",self.shock_all)]:sh.addRow(k,v)
         row.addWidget(self.shock_group,1);self.make_event_setup(l);l.addStretch()
-        self.setup_controls=[self.host,self.port,self.reliable,self.analysis,self.fft,self.overlap,self.window,self.avg,self.mode,self.reference,self.sine_lo,self.sine_hi,self.sine_band,self.sine_band_mode,self.damping,self.shock_lo,self.shock_hi,self.div,self.duration,self.shock_lp,self.shock_hp,self.shock_dc,self.shock_trend,self.shock_all]
+        self.setup_controls=[self.host,self.port,self.reliable,self.transport,self.ns_port,self.ns_data,self.ns_ack,self.analysis,self.fft,self.overlap,self.window,self.avg,self.mode,self.reference,self.sine_lo,self.sine_hi,self.sine_band,self.sine_band_mode,self.damping,self.shock_lo,self.shock_hi,self.div,self.duration,self.shock_lp,self.shock_hp,self.shock_dc,self.shock_trend,self.shock_all]
         self.mode_changed(self.analysis.currentText())
+    def transport_changed(self,*args):
+        ns=self.transport.currentText()=="Network Streams";running=bool(self.worker and self.worker.isRunning())
+        for w in (self.ns_port,self.ns_data,self.ns_ack):w.setVisible(ns);w.setEnabled(ns and not running)
+        self.port.setEnabled(not ns and not running);self.reliable.setEnabled(not ns and not running)
     def make_event_setup(self,l):
         g=QtWidgets.QGroupBox("Pre-test verification and recording");f=QtWidgets.QFormLayout(g)
         self.event_folder=QtWidgets.QLineEdit(str(pathlib.Path.home()/"VibrationCaptures"));browse=QtWidgets.QPushButton("Browse…");row=QtWidgets.QHBoxLayout();row.addWidget(self.event_folder,1);row.addWidget(browse);f.addRow("Recording folder",row)
@@ -554,12 +560,12 @@ class Dashboard(QtWidgets.QMainWindow):
         self.config.setEnabled(not running);self.load_channels.setEnabled(not running);self.enable_all.setEnabled(not running);self.enable_none.setEnabled(not running)
         self.export_btn.setEnabled(self.displayed is not None);self.export_action.setEnabled(self.export_btn.isEnabled())
         if hasattr(self,"menus"):self.menus.sync(running)
-        if not running:self.mode_changed(self.analysis.currentText())
+        if not running:self.mode_changed(self.analysis.currentText());self.transport_changed()
         self.update_event()
     def connect_source(self):
         if self.worker and self.worker.isRunning():return
         try:
-            rows=self.channel_rows();settings={"reliable":self.reliable.isChecked(),"shock_all":self.shock_all.isChecked(),"analysis":self.analysis.currentText(),"reference":self.reference.value()-1,"sine":(self.sine_lo.value(),self.sine_hi.value(),self.sine_band.value(),self.sine_band_mode.currentIndex()),"shock":(self.damping.value()/100,self.shock_lo.value(),self.shock_hi.value(),int(self.div.currentText()),self.duration.value(),self.shock_lp.value(),self.shock_hp.value(),self.shock_dc.isChecked(),self.shock_trend.isChecked())}
+            rows=self.channel_rows();settings={"transport":self.transport.currentText(),"ns_port":self.ns_port.value(),"ns_data":self.ns_data.text().strip(),"ns_ack":self.ns_ack.text().strip(),"reliable":self.reliable.isChecked() or self.transport.currentText()=="Network Streams","shock_all":self.shock_all.isChecked(),"analysis":self.analysis.currentText(),"reference":self.reference.value()-1,"sine":(self.sine_lo.value(),self.sine_hi.value(),self.sine_band.value(),self.sine_band_mode.currentIndex()),"shock":(self.damping.value()/100,self.shock_lo.value(),self.shock_hi.value(),int(self.div.currentText()),self.duration.value(),self.shock_lp.value(),self.shock_hp.value(),self.shock_dc.isChecked(),self.shock_trend.isChecked())}
             fft=int(self.fft.currentText())
             if not 200<=fft<=32768 or fft%2:raise ValueError("FFT length must be even, 200–32768")
             if settings["analysis"]=="Swept sine" and self.sine_lo.value()>=self.sine_hi.value():raise ValueError("Sine frequency range is invalid")
@@ -592,7 +598,7 @@ class Dashboard(QtWidgets.QMainWindow):
         self.table.setColumnWidth(0,142) # Full channel ID; long custom names available in tooltip / resizable column.
         self.selection_busy=False;self.selection_changed()
         self.filter_channels(self.search.text())
-        self.metrics["Channels"].setText(str(c));self.metrics["Sample rate"].setText(f"{fs/1000:g} kHz");self.status_details.setText(f"{c} ch · {fs/1000:g} kHz");self.metrics["Input rate"].setText(f"{c*fs*4/1e6:.2f} MB/s");self.set_state("CONNECTED");self.note.setText(f"TCP simulator • {b} samples/channel per block • {self.analysis.currentText()}")
+        self.metrics["Channels"].setText(str(c));self.metrics["Sample rate"].setText(f"{fs/1000:g} kHz");self.status_details.setText(f"{c} ch · {fs/1000:g} kHz");self.metrics["Input rate"].setText(f"{c*fs*4/1e6:.2f} MB/s");self.set_state("CONNECTED");self.note.setText(f"{self.transport.currentText()} • {b} samples/channel per block • {self.analysis.currentText()}")
     def error(self,msg):self.fault=True;self.set_state("FAULT / STALE");self.note.setText(msg)
     def ended(self):
         self.buttons(False)

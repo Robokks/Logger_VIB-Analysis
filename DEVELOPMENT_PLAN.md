@@ -125,3 +125,5 @@ Independent network, recorder and DSP path: bounded 8-frame raw queue; only anal
 Added all-channel optional live SRS, TDMS prefix recovery, reliable TCP and slow-disk/slow-DSP/forced-disconnect sample comparison tests. Protocol documented in rust/docs/RELIABLE_RECORDING.md. Real NI Network Streams receiver and process-restart resume NOT qualified. Windows CI pending; no merge.
 
 Run #105 passed the PDF lock fix (full Windows suite). TDMS failed-segment recovery preserves the last committed prefix; injected partial segment test added. Latest full verification pending.
+
+Experimental Network Streams source selection via optional nwstreams package: strict one-frame String element, reverse reliable ACK/HELLO, same independent pipeline. Stand-in endpoint replay regression compares every sample. Actual LabVIEW/NI Network Streams NOT RUN. Added explicit first/replay response index validation. No merge.
