@@ -20,11 +20,17 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo test --all-targets --release
       - run: cargo build --release
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install numpy
+      - run: python tests/python_dll_test.py
       - uses: actions/upload-artifact@v4
         with:
           name: vibration-engine-${{ matrix.os }}
           path: |
             rust/target/release/vibration_engine.dll
             rust/target/release/libvibration_engine.so
-            rust/include/vibration_engine.h
+            rust/include/*.h
+            rust/tests/python_dll_test.py
           if-no-files-found: error

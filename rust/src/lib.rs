@@ -386,3 +386,6 @@ mod tests {
         assert!(spectrum(&[0.0; 7], 1.0, false).is_none());
     }
 }
+
+// Versioned multichannel API, preserving the original selected-channel ABI.
+pub mod multi;

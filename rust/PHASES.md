@@ -1,0 +1,4 @@
+# Development gates
+Phase 1: original selected-channel engine (CI verified).
+Phase 2: new multichannel overlapping FFT/PSD C ABI and Python NumPy comparison. Build and test via GitHub Actions before subsequent phases.
+The multichannel implementation uses RustFFT plans and Rayon channel workers, accepts arbitrary even FFT lengths 200–32768, hop 10–100% of FFT length, rectangular/Hann/Blackman/exponential windows. It processes every complete window, preserves sample continuity, resets spectral accumulation after gaps, and returns latest snapshots. Linear averages reset after each group; peak hold resets on a gap or engine recreation. Exponential weighting is 2/(N+1). Amplitude averaging is arithmetic, PSD averaging is linear power. Full-rate all-channel sustained performance is not yet qualified. No hardware, private code, customer documents or secrets are included.

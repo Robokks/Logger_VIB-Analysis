@@ -11,3 +11,7 @@ crate-type = ["rlib", "cdylib"]
 [profile.release]
 lto = "thin"
 codegen-units = 1
+
+[dependencies]
+rustfft = "6.2"
+rayon = "1.10"
