@@ -1,5 +1,5 @@
-"""Part 1 setup and bounded triggered event capture, not continuous logging."""
-import csv,json,math,pathlib,uuid,datetime
+"""Part 1 setup and streaming triggered voltage recorder."""
+import csv,json,math,pathlib,uuid,datetime,os,shutil,time
 import numpy as np
 HEADER=["channel","name","direction","unit","gain","offset","enabled","sensitivity_v_per_unit"]
 def defaults():
@@ -57,35 +57,62 @@ class Trigger:
         hits=np.flatnonzero((prev>self.threshold)&(x<=self.threshold) if self.mode=="Negative" else (prev<self.threshold)&(x>=self.threshold))
         return int(hits[0]) if len(hits) else None
 class EventCapture:
-    """Short post-trigger snapshot, exact source samples, enabled channels only."""
+    """Continuous raw-voltage recording; memory use bounded by a source block."""
     def __init__(self,rows,c,fs,folder,seconds,mode,channel,threshold):
         self.rows=validate(rows);self.ids=[i for i in range(c) if self.rows[i][6]=="1"]
         if channel not in self.ids:raise ValueError("Trigger channel must be available and enabled")
-        if not .05<=seconds<=2:raise ValueError("Event duration must be 0.05–2 s")
-        self.fs=fs;self.channel=channel;self.target=round(fs*seconds)
-        if self.target*len(self.ids)*4>256*1024*1024:raise ValueError("Event exceeds memory limit")
+        if not math.isfinite(fs) or not 1<=fs<=1e6 or not .05<=seconds<=86400:raise ValueError("Invalid rate or duration (0.05–86400 s)")
+        self.fs=fs;self.channel=channel;self.target=round(fs*seconds);self.count=0
+        if self.target<1:raise ValueError("Duration too short")
         self.folder=pathlib.Path(folder).expanduser().resolve();self.folder.mkdir(parents=True,exist_ok=True)
-        self.trigger=Trigger(mode,threshold);self.state="ARMED";self.first=None;self.run=None;self.count=0;self.path=None;self.parts=[]
+        self.bytes_required=self.target*len(self.ids)*4
+        if shutil.disk_usage(self.folder).free<self.bytes_required+64*1024**2:raise OSError(f"Insufficient disk: need {self.bytes_required/1e9:.3f} GB plus reserve")
+        self.trigger=Trigger(mode,threshold);self.state="ARMED";self.first=None;self.run=None;self.path=None;self.file=None;self.reason="";self.last_checkpoint=0.
+    def metadata(self):
+        return {"format":"VIB-raw-1","source":"TCP simulator","state":self.state,"reason":self.reason,"run":self.run,"first_sample":self.first,"next_sample":None if self.first is None else self.first+self.count,"sample_rate_hz":self.fs,"samples_per_channel":self.count,"target_samples_per_channel":self.target,"channel_ids":[self.rows[i][0] for i in self.ids],"layout":"sample-major","dtype":"<f4","input_unit":"V","trigger":{"mode":self.trigger.mode,"channel":self.rows[self.channel][0],"threshold_engineering":self.trigger.threshold},"setup":"channels.csv","data":"voltage.f32"}
+    def checkpoint(self):
+        if not self.path:return
+        tmp=self.path/"event.json.tmp"
+        with tmp.open("w",encoding="utf-8") as f:
+            json.dump(self.metadata(),f,indent=2,allow_nan=False);f.flush();os.fsync(f.fileno())
+        os.replace(tmp,self.path/"event.json")
+        self.last_checkpoint=time.monotonic()
+    def begin(self,raw,start):
+        self.first=raw.first+start;self.run=raw.run
+        p=self.folder/("capture_"+datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%S")+"_"+uuid.uuid4().hex[:10])
+        p.mkdir();self.path=p
+        save(p/"channels.csv",self.rows);self.file=(p/"voltage.f32").open("xb",buffering=0)
+        self.state="CAPTURING";self.checkpoint()
     def feed(self,raw,engineering,manual=False):
         if self.state not in ("ARMED","CAPTURING"):return None
         start=0;event=None
         if self.state=="ARMED":
             start=self.trigger.find(engineering[self.channel],manual)
             if start is None:return None
-            self.first=raw.first+start;self.run=raw.run;self.state="CAPTURING";event=self.first
-        if raw.run!=self.run or raw.first+start!=self.first+self.count:raise ValueError("Event sample discontinuity")
+            self.begin(raw,start);event=self.first
+        if raw.run!=self.run or raw.fs!=self.fs or raw.first+start!=self.first+self.count:raise ValueError("Recording discontinuity")
         n=min(self.target-self.count,raw.data.shape[1]-start)
         if n:
-            self.parts.append(np.ascontiguousarray(raw.data[self.ids,start:start+n],dtype="<f4"));self.count+=n
-        if self.count==self.target:self.complete()
+            block=np.ascontiguousarray(raw.data[self.ids,start:start+n].T,dtype="<f4");view=memoryview(block).cast("B")
+            while view:
+                written=self.file.write(view)
+                if not written:raise OSError("Short recording write")
+                view=view[written:]
+            self.count+=n
+        if self.count==self.target:self.finish("COMPLETE")
+        elif time.monotonic()-self.last_checkpoint>=5.:
+            self.file.flush();os.fsync(self.file.fileno());self.checkpoint()
         return event
-    def complete(self):
-        p=self.folder/("event_"+datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%S")+"_"+uuid.uuid4().hex[:10])
-        p.mkdir();self.path=p
-        save(p/"channels.csv",self.rows)
-        np.save(p/"voltage.npy",np.concatenate(self.parts,axis=1),allow_pickle=False)
-        meta={"format":"VIB-event-1","source":"TCP simulator","state":"COMPLETE","run":self.run,"first_sample":self.first,"sample_rate_hz":self.fs,"samples_per_channel":self.count,"channel_ids":[self.rows[i][0] for i in self.ids],"layout":"channel-major","input_unit":"V","trigger":{"mode":self.trigger.mode,"channel":self.rows[self.channel][0],"threshold_engineering":self.trigger.threshold},"setup":"channels.csv","data":"voltage.npy"}
-        (p/"event.json").write_text(json.dumps(meta,indent=2),encoding="utf-8");self.parts.clear();self.state="COMPLETE"
-    def cancel(self):
-        if self.state in ("ARMED","CAPTURING"):self.parts.clear();self.state="CANCELLED"
-    def status(self):return self.state,self.count,self.target,str(self.path or "")
+    def finish(self,state,reason=""):
+        if self.state in ("COMPLETE","INCOMPLETE","CANCELLED","FAULT"):return
+        self.state=state;self.reason=reason
+        if self.file:
+            try:self.file.flush();os.fsync(self.file.fileno())
+            except OSError as exc:self.state="FAULT";self.reason=str(exc)
+            finally:self.file.close();self.file=None
+        if self.path:self.checkpoint()
+    def cancel(self,reason="Stopped before target sample count"):
+        self.finish("CANCELLED" if self.state=="ARMED" else "INCOMPLETE",reason)
+    def fail(self,reason):
+        self.finish("FAULT",str(reason))
+    def status(self):return self.state,self.count,self.target,str(self.path or self.reason)

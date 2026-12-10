@@ -5,7 +5,8 @@ import numpy as np
 from PySide6 import QtWidgets,QtCore
 from acquisition_part1 import *
 from channel_setup import print_setup
-from wave_tcp import Frame,Server,NO_TRIGGER
+from wave_tcp import Frame,Server,NO_TRIGGER,receive,Continuity,FS
+import socket,time,struct
 from dashboard import Dashboard
 from test_dashboard_review import wait,capture
 class Part1(unittest.TestCase):
@@ -28,9 +29,33 @@ class Part1(unittest.TestCase):
             self.assertEqual(e.feed(Frame(1,0,0,NO_TRIGGER,100.,0,x),x),2)
             e.feed(Frame(1,1,4,NO_TRIGGER,100.,0,x+10),x+10)
             self.assertEqual(e.state,"COMPLETE");self.assertEqual(e.count,6)
-            np.testing.assert_array_equal(np.load(e.path/"voltage.npy"),np.concatenate([x[[0,2],2:],(x+10)[[0,2]]],axis=1))
+            np.testing.assert_array_equal(np.fromfile(e.path/"voltage.f32",dtype="<f4").reshape(-1,2).T,np.concatenate([x[[0,2],2:],(x+10)[[0,2]]],axis=1))
             self.assertEqual(load(e.path/"channels.csv"),r)
             meta=json.loads((e.path/"event.json").read_text());self.assertEqual(meta["channel_ids"],["CH001","CH003"]);self.assertEqual(meta["first_sample"],2)
+    def test_short_128_channel_tcp_recording(self):
+        self.assertEqual(struct.calcsize("P"),8)
+        server=Server(port=0,channels=128);thread=threading.Thread(target=server.serve,daemon=True);thread.start()
+        try:
+            self.assertTrue(server.ready.wait(10));self.assertIsNone(server.error)
+            with tempfile.TemporaryDirectory() as tmp,socket.create_connection(("127.0.0.1",server.port),timeout=5) as sock:
+                e=EventCapture(defaults(),128,FS,tmp,1,"Manual",0,0);continuity=Continuity()
+                while e.state!="COMPLETE":
+                    f=receive(sock);continuity.check(f);e.feed(f,f.data,True)
+                self.assertEqual(e.count,102400);self.assertEqual((e.path/"voltage.f32").stat().st_size,52428800)
+                self.assertEqual(json.loads((e.path/"event.json").read_text())["state"],"COMPLETE")
+                print("128-channel short TCP disk recording: 52,428,800 bytes")
+                b=EventCapture(defaults(),128,FS,tmp,2,"Manual",0,0);f=receive(sock);continuity.check(f);b.feed(f,f.data,True);b.cancel()
+                meta=json.loads((b.path/"event.json").read_text());self.assertEqual(meta["state"],"INCOMPLETE");self.assertEqual(meta["samples_per_channel"],5120)
+                self.assertEqual((b.path/"voltage.f32").stat().st_size,128*5120*4)
+        finally:server.stop();thread.join(5)
+    def test_long_duration_configuration_only(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp,patch("acquisition_part1.shutil.disk_usage") as du:
+            du.return_value.free=10**13
+            for seconds in (600,3600):
+                e=EventCapture(defaults(),128,102400.,tmp,seconds,"Manual",0,0)
+                self.assertEqual(e.target,seconds*102400);self.assertEqual(e.bytes_required,seconds*102400*128*4);self.assertIsNone(e.file)
+                e.cancel()
     def test_real_gui(self):
         app=QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
         s=Server(port=0,channels=4);t=threading.Thread(target=s.serve,daemon=True);t.start();w=Dashboard();w.show()
@@ -38,14 +63,14 @@ class Part1(unittest.TestCase):
             self.assertTrue(s.ready.wait(10));w.nav.setCurrentIndex(5);w.config.setCurrentCell(0,4);w.config.paste("2\t0\t1\t0.5");w.config.item(1,6).setCheckState(QtCore.Qt.CheckState.Unchecked)
             with tempfile.TemporaryDirectory() as tmp:
                 pdf=pathlib.Path(tmp)/"setup.pdf";self.assertTrue(print_setup(w.channel_rows(),pdf=pdf));self.assertGreater(pdf.stat().st_size,1000)
-                w.event_folder.setText(tmp);w.port.setValue(s.port);w.connect_btn.click()
+                w.event_folder.setText(tmp);w.event_seconds.setValue(.2);w.port.setValue(s.port);w.connect_btn.click()
                 self.assertTrue(wait(lambda:w.displayed is not None and w.displayed[1]["amplitude"] is not None),w.note.text())
                 self.assertAlmostEqual(w.displayed[1]["stats"]["rms"][0],4/np.sqrt(2),delta=.03)
                 w.menus.actions["verify"].trigger();self.assertEqual(w.selected(),[0,1,2,3]);self.assertEqual(w.grid_domain.currentText(),"Time waveform")
                 w.layout_mode.setCurrentText("Overlay");self.assertGreater(len(w.wave_line.getData()[0]),0);self.assertGreater(len(w.spec_line.getData()[0]),0)
                 w.nav.setCurrentIndex(4);w.arm_btn.click();self.assertTrue(wait(lambda:w.worker.capture_status[0]=="ARMED"))
                 w.menus.actions["fire_event"].trigger();self.assertTrue(wait(lambda:w.worker.capture_status[0]=="COMPLETE",10),str(w.worker.capture_status))
-                p=pathlib.Path(w.worker.capture_status[3]);meta=json.loads((p/"event.json").read_text());self.assertEqual(meta["channel_ids"],["CH001","CH003","CH004"]);self.assertEqual(np.load(p/"voltage.npy").shape,(3,20480))
+                p=pathlib.Path(w.worker.capture_status[3]);meta=json.loads((p/"event.json").read_text());self.assertEqual(meta["channel_ids"],["CH001","CH003","CH004"]);self.assertEqual((p/"voltage.f32").stat().st_size,3*20480*4)
                 w.event_mode.setCurrentText("Transient");w.event_threshold.setValue(10);w.arm_btn.click();self.assertTrue(wait(lambda:w.worker.capture_status[0]=="ARMED"))
                 s.impulse.set();self.assertTrue(wait(lambda:w.worker.capture_status[0]=="COMPLETE",10),str(w.worker.capture_status))
                 capture(w,"part1-event");w.nav.setCurrentIndex(5);capture(w,"part1-channel-setup")

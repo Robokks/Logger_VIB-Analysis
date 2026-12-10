@@ -31,6 +31,7 @@ class Receiver(QtCore.QThread):
         self.stop_flag=threading.Event();self.latest=Latest();self.sock=None;self.guard=threading.Lock();self.trigger=None
     def capture_command(self,command,value=None):
         self.commands.put_nowait((command,value))
+        if command=="arm":self.capture_status=("ARMING",0,0,"")
     def stop(self):
         self.stop_flag.set()
         with self.guard:
@@ -81,7 +82,9 @@ class Receiver(QtCore.QThread):
                                 event=self.capture.feed(raw,f.data,manual)
                                 self.capture_status=self.capture.status()
                                 if event is not None:self.trigger=event;self.events.append((f.run,event,event/f.fs));self.events=self.events[-1000:]
-                            except Exception as exc:self.capture.parts.clear();self.capture.state="FAULT";self.capture_status=("FAULT",0,0,str(exc))
+                            except Exception as exc:try:self.capture.fail(str(exc))
+                                except OSError:pass
+                                self.capture_status=self.capture.status();self.failure.emit(str(exc))
                         if not engine.submit(f.first,f.data):raise RuntimeError("DSP queue full")
                         count+=1;r=engine.wait(count,3.)
                         if r["info"].stream.next_sample!=f.first+b or r["info"].stream.invalid_blocks:raise RuntimeError("DSP sample continuity failure")
@@ -94,7 +97,10 @@ class Receiver(QtCore.QThread):
         except Exception as exc:
             if not self.stop_flag.is_set():self.failure.emit(str(exc))
         finally:
-            if self.capture and self.capture.state in ('ARMED','CAPTURING'):self.capture.cancel();self.capture_status=self.capture.status()
+            if self.capture and self.capture.state in ("ARMED","CAPTURING"):
+                try:self.capture.cancel("Source stopped or disconnected")
+                except OSError as exc:self.failure.emit(str(exc))
+                self.capture_status=self.capture.status()
             with self.guard:self.sock=None
 class Dashboard(QtWidgets.QMainWindow):
     PAGES=["Live monitor","Random / FRF","Swept sine","Transient / SRS","Acquisition setup","Channel setup","Diagnostics"]
@@ -438,14 +444,14 @@ class Dashboard(QtWidgets.QMainWindow):
         self.setup_controls=[self.host,self.port,self.analysis,self.fft,self.overlap,self.window,self.avg,self.mode,self.reference,self.sine_lo,self.sine_hi,self.sine_band,self.sine_band_mode,self.damping,self.shock_lo,self.shock_hi,self.div,self.duration]
         self.mode_changed(self.analysis.currentText())
     def make_event_setup(self,l):
-        g=QtWidgets.QGroupBox("Pre-test verification and triggered event");f=QtWidgets.QFormLayout(g)
-        self.event_folder=QtWidgets.QLineEdit(str(pathlib.Path.home()/"VibrationEvents"));browse=QtWidgets.QPushButton("Browse…");row=QtWidgets.QHBoxLayout();row.addWidget(self.event_folder,1);row.addWidget(browse);f.addRow("Event folder",row)
-        browse.clicked.connect(self.browse_event);self.event_seconds=self.spin(.05,2,.2,2);self.event_mode=QtWidgets.QComboBox();self.event_mode.addItems(["Manual","Positive","Negative","Transient"]);self.event_channel=self.spin(1,160,1);self.event_threshold=self.spin(-1000000,1000000,5,3)
-        for k,v in [("Event duration (s)",self.event_seconds),("Trigger mode",self.event_mode),("Trigger channel",self.event_channel),("Threshold (engineering units)",self.event_threshold)]:f.addRow(k,v)
-        hint=QtWidgets.QLabel("Connect for preview of all source channels. Enable event channels in Channel setup. Arm, then F6 or mouse for manual; threshold modes wait for a crossing. Short post-trigger snapshots only.");hint.setWordWrap(True);f.addRow(hint)
-        row=QtWidgets.QHBoxLayout();self.verify_btn=QtWidgets.QPushButton("Verify all channels");self.arm_btn=QtWidgets.QPushButton("Arm event");self.fire_btn=QtWidgets.QPushButton("Trigger (F6)");self.cancel_btn=QtWidgets.QPushButton("Cancel event")
+        g=QtWidgets.QGroupBox("Pre-test verification and recording");f=QtWidgets.QFormLayout(g)
+        self.event_folder=QtWidgets.QLineEdit(str(pathlib.Path.home()/"VibrationCaptures"));browse=QtWidgets.QPushButton("Browse…");row=QtWidgets.QHBoxLayout();row.addWidget(self.event_folder,1);row.addWidget(browse);f.addRow("Recording folder",row)
+        browse.clicked.connect(self.browse_event);self.event_seconds=self.spin(.05,86400,600,2);self.event_mode=QtWidgets.QComboBox();self.event_mode.addItems(["Manual","Positive","Negative","Transient"]);self.event_channel=self.spin(1,160,1);self.event_threshold=self.spin(-1000000,1000000,5,3)
+        for k,v in [("Recording duration (s)",self.event_seconds),("Trigger mode",self.event_mode),("Trigger channel",self.event_channel),("Threshold (engineering units)",self.event_threshold)]:f.addRow(k,v)
+        hint=QtWidgets.QLabel("Connect for preview of all source channels. Enable recording channels in Channel setup. Arm, then F6 or mouse for manual; threshold modes wait for a crossing. Raw voltage is streamed to disk with channel setup; allow sufficient free space.");hint.setWordWrap(True);f.addRow(hint)
+        row=QtWidgets.QHBoxLayout();self.verify_btn=QtWidgets.QPushButton("Verify all channels");self.arm_btn=QtWidgets.QPushButton("Arm recording");self.fire_btn=QtWidgets.QPushButton("Trigger (F6)");self.cancel_btn=QtWidgets.QPushButton("Stop recording")
         for b in (self.verify_btn,self.arm_btn,self.fire_btn,self.cancel_btn):row.addWidget(b)
-        f.addRow(row);self.event_status=QtWidgets.QLabel("PREVIEW");self.event_status.setWordWrap(True);f.addRow("Status",self.event_status);l.addWidget(g)
+        f.addRow(row);self.event_status=QtWidgets.QLabel("PREVIEW");self.event_size=QtWidgets.QLabel("—");f.addRow("Estimated raw data",self.event_size);self.event_status.setWordWrap(True);f.addRow("Status",self.event_status);l.addWidget(g)
         self.event_fields=[self.event_folder,browse,self.event_seconds,self.event_mode,self.event_channel,self.event_threshold]
         self.verify_btn.clicked.connect(self.verify_all);self.arm_btn.clicked.connect(self.arm_event);self.fire_btn.clicked.connect(self.fire_event);self.cancel_btn.clicked.connect(self.cancel_event)
     def browse_event(self):
@@ -453,7 +459,7 @@ class Dashboard(QtWidgets.QMainWindow):
         if p:self.event_folder.setText(p)
     def verify_all(self):
         self.nav.setCurrentIndex(0);self.set_all(True);self.grid_domain.setCurrentText("Time waveform");self.grid_size.setCurrentText("16");self.layout_mode.setCurrentText("Grid");self.freeze.setChecked(False)
-        self.note.setText("Preview all source channels — no event armed.")
+        self.note.setText("Preview all source channels — recording not started.")
     def arm_event(self):
         if not self.worker or not self.worker.isRunning() or self.state.text()!="CONNECTED" or self.frame is None:return
         try:
@@ -473,8 +479,10 @@ class Dashboard(QtWidgets.QMainWindow):
             except queue.Full:self.note.setText("Event command queue full")
     def update_event(self):
         state,n,target,path=self.worker.capture_status if self.worker else ("PREVIEW",0,0,"")
-        active=state in ("ARMED","CAPTURING");connected=bool(self.worker and self.worker.isRunning() and self.state.text()=="CONNECTED")
+        active=state in ("ARMING","ARMED","CAPTURING");connected=bool(self.worker and self.worker.isRunning() and self.state.text()=="CONNECTED")
         self.event_status.setText(f"{state} | {n:,}/{target:,} samples/ch | {path}")
+        if self.frame is not None:
+            c=self.frame[0].data.shape[0];fs=self.frame[0].fs;enabled=sum(self.config.item(i,6).checkState()==QtCore.Qt.CheckState.Checked for i in range(c));self.event_size.setText(f"{enabled} channels · {enabled*fs*4*self.event_seconds.value()/1e9:.3f} GB")
         self.verify_btn.setEnabled(connected);self.arm_btn.setEnabled(connected and not active);self.fire_btn.setEnabled(connected and state=="ARMED" and self.event_mode.currentText()=="Manual");self.cancel_btn.setEnabled(connected and active)
         for field in self.event_fields:field.setEnabled(not active)
         if hasattr(self,"menus"):

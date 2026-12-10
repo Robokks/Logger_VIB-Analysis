@@ -85,3 +85,5 @@ UI compact-layout follow-up on feature/das-workstation-ui: previous commit 274a4
 
 ## Part 1 — acquisition setup review branch
 Base 804548a (feature/das-workstation-ui), branch feature/part-01-acquisition. Channel enable for short event capture, sensitivity conversion, spreadsheet save/recall/copy/print, all-channel verification, workstation triggers. Existing analysis pages retained. See rust/docs/PART1_ACQUISITION.md. Windows test results pending; do not merge. Parts 2–7 not started.
+
+Part 1 correction: continuous disk streaming restored as feature, default 600 s, configurable to 86400 s; short functional CI only. User to run long-duration recording qualification. No merge; Parts 2–7 not started.
