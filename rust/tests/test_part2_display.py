@@ -14,6 +14,6 @@ class DisplayTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             a=pathlib.Path(tmp)/"plots.pdf";b=a.with_suffix(".docx")
             self.assertTrue(report([("Test",p)],{"Test":[("CH001",2,4)]},a));self.assertGreater(a.stat().st_size,1000)
-            word_report([("Test",p)],{"Test":[("CH001",x,x*x)]},{"Test":[("CH001",2,4)]},b);self.assertGreater(b.stat().st_size,1000);self.assertTrue((a.parent/"plots_plot_1.csv").is_file())
+            word_report([("Test",p)],{"Test":[("CH001",x,x*x)]},{"Test":[("CH001",2,4)]},b);self.assertGreater(b.stat().st_size,1000);self.assertTrue((a.parent/"plots_plot_1.csv").is_file());self.assertTrue((a.parent/"plots_cursor.html").is_file())
         p.close()
 if __name__=="__main__":unittest.main(verbosity=2)

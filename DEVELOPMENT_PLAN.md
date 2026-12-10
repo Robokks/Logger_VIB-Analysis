@@ -101,3 +101,5 @@ Part 6 increment: offline transient waveform, causal low/band-pass, DC/detrend, 
 Part 7 increment: offline non-destructive real/complex operations, calculus, trig/hyperbolic, smoothing, polynomial, spike removal, signal edits and causal filters, explicit trusted executable NPZ adapter, derived-data re-analysis. MATLAB/C/C++/Java adapter implementations and end-user integration not validated; GUI complex input and live processing are limited. CI pending. No merge; long-duration and hardware qualification remain with user.
 
 Integration corrections: Python 3.12-compatible pyuff pinned at 2.5.8 (newer versions unavailable in Windows CI), Qt disconnect test waits for the queued GUI state, recording arm status race removed; offline controls grouped into tabs. Final regression pending.
+
+Display/report follow-up: batch FFT/time snapshots for all checked live channels (not just visible grid page), all-plot peak picking, tiled recorded/run review, selected/all Word reports with local full-resolution cursor HTML companion, and PDF embedded plot resource fix. Cursor inside Word itself still not implemented. CI pending.

@@ -1,5 +1,5 @@
 """General-purpose plot review, picked points and batch reporting."""
-import csv,pathlib,html,io
+import csv,pathlib,html,io,json
 import numpy as np
 from scipy.signal import find_peaks
 from PySide6 import QtCore,QtGui,QtWidgets,QtPrintSupport
@@ -16,11 +16,10 @@ def image_bytes(plot):
     exp=ImageExporter(plot.plotItem);exp.parameters()["width"]=1200
     im=exp.export(toBytes=True);buf=QtCore.QBuffer();buf.open(QtCore.QIODevice.OpenModeFlag.WriteOnly);im.save(buf,"PNG");return bytes(buf.data())
 def report(plots,points,pdf=None,parent=None):
-    import base64
     doc=QtGui.QTextDocument();s="<h1>Vibration analysis plots</h1>"
     for title,plot in plots:
-        png=base64.b64encode(image_bytes(plot)).decode()
-        s+=f"<h2>{html.escape(title)}</h2><img width='680' src='data:image/png;base64,{png}'/>"
+        url=QtCore.QUrl(f"plot-{len(s)}.png");doc.addResource(QtGui.QTextDocument.ResourceType.ImageResource,url,QtGui.QImage.fromData(image_bytes(plot),"PNG"))
+        s+=f"<h2>{html.escape(title)}</h2><img width='680' src='{url.toString()}'/>"
         s+="<table border='1' cellpadding='4'><tr><th>Series</th><th>X</th><th>Y</th></tr>"
         for name,x,y in points.get(title,[]):s+=f"<tr><td>{html.escape(name)}</td><td>{x:.7g}</td><td>{y:.7g}</td></tr>"
         s+="</table>"
@@ -46,19 +45,32 @@ def word_report(plots,series,points,path):
         for name,x,y in points.get(title,[]):
             for c,v in zip(tab.add_row().cells,[name,f"{x:.7g}",f"{y:.7g}"]):c.text=v
     doc.save(path)
+    interactive_companion(root.with_name(root.name+"_cursor.html"),series)
+    # Companion is local and self-contained; no external scripts or internet.
+    doc.add_paragraph("Interactive cursor companion: "+root.name+"_cursor.html (open in browser).");doc.save(path)
+def interactive_companion(path,series):
+    data={title:[{"name":name,"x":np.asarray(x,dtype=float).tolist(),"y":np.asarray(y,dtype=float).tolist()} for name,x,y in rows] for title,rows in series.items()}
+    # Strict JSON; replace invalid samples with null before writing.
+    for rows in data.values():
+        for r in rows:
+            for k in ("x","y"):r[k]=[v if np.isfinite(v) else None for v in r[k]]
+    payload=json.dumps(data,allow_nan=False).replace("<","\\u003c")
+    page="""<!doctype html><html><meta charset="utf-8"><title>Vibration cursor</title><style>body{font:16px Segoe UI,Arial;margin:24px;background:#f0f3f8;color:#12263e}canvas{background:white;border:1px solid #cad4e0;width:100%;max-width:1100px}select{padding:8px}pre{font:16px Consolas}</style><h2>Vibration analysis — numeric cursor</h2><select id="plot"></select> <select id="series"></select><p>Move the pointer across the graph to inspect a data sample.</p><canvas id="graph" width="1100" height="480"></canvas><pre id="readout"></pre><script id="data" type="application/json">"""+payload+"""</script><script>const d=JSON.parse(document.getElementById("data").textContent),p=document.getElementById("plot"),s=document.getElementById("series"),c=document.getElementById("graph"),ctx=c.getContext("2d"),o=document.getElementById("readout");for(const k of Object.keys(d))p.add(new Option(k,k));function select(){s.replaceChildren();for(let i=0;i<(d[p.value]||[]).length;i++)s.add(new Option(d[p.value][i].name,i));draw()}let bounds;function draw(cursor){ctx.clearRect(0,0,c.width,c.height);const r=d[p.value]?.[s.value];if(!r)return;let xmin=Infinity,xmax=-Infinity,ymin=Infinity,ymax=-Infinity;for(let i=0;i<r.x.length;i++){const x=r.x[i],y=r.y[i];if(x===null||y===null)continue;xmin=Math.min(xmin,x);xmax=Math.max(xmax,x);ymin=Math.min(ymin,y);ymax=Math.max(ymax,y)}if(!isFinite(xmin))return;const X=x=>50+(x-xmin)/Math.max(xmax-xmin,1e-20)*1020,Y=y=>430-(y-ymin)/Math.max(ymax-ymin,1e-20)*400;bounds={xmin,xmax,r};ctx.strokeStyle="#cbd5e1";ctx.strokeRect(50,30,1020,400);ctx.strokeStyle="#1769d2";ctx.beginPath();let started=false;for(let i=0;i<r.x.length;i++){if(r.x[i]===null||r.y[i]===null){started=false;continue}if(started)ctx.lineTo(X(r.x[i]),Y(r.y[i]));else ctx.moveTo(X(r.x[i]),Y(r.y[i]));started=true}ctx.stroke();ctx.fillText(String(xmin),50,450);ctx.fillText(String(xmax),990,450);ctx.fillText(String(ymax),5,30);ctx.fillText(String(ymin),5,430);if(cursor!==undefined){let best=-1,dist=Infinity;for(let i=0;i<r.x.length;i++){if(r.x[i]===null||r.y[i]===null)continue;let delta=Math.abs(r.x[i]-cursor);if(delta<dist){best=i;dist=delta}}if(best>=0){ctx.strokeStyle="#cf5c35";ctx.beginPath();ctx.moveTo(X(r.x[best]),30);ctx.lineTo(X(r.x[best]),430);ctx.stroke();o.textContent=r.name+" | x="+r.x[best]+" | y="+r.y[best]}}}p.onchange=select;s.onchange=()=>draw();c.onpointermove=e=>{if(!bounds)return;const a=c.getBoundingClientRect(),q=((e.clientX-a.left)*c.width/a.width-50)/1020;draw(bounds.xmin+Math.max(0,Math.min(1,q))*(bounds.xmax-bounds.xmin))};select();</script></html>"""
+    pathlib.Path(path).write_text(page,encoding="utf-8")
 class PlotReview(QtWidgets.QDialog):
     """Snapshot review does not interfere with acquisition or mutate raw files."""
     def __init__(self,owner):
-        super().__init__(owner);self.owner=owner;self.setWindowTitle("Plot review and reporting");self.resize(1100,760);self.series={};self.plots={};self.points={};self.markers={}
+        super().__init__(owner);self.owner=owner;self.setWindowTitle("Plot review and reporting");self.resize(1100,760);self.series={};self.plots={};self.points={};self.markers={};self.tile_windows=[]
         l=QtWidgets.QVBoxLayout(self);bar=QtWidgets.QHBoxLayout();l.addLayout(bar)
         self.pick=QtWidgets.QComboBox();bar.addWidget(self.pick,1)
         self.lo=QtWidgets.QDoubleSpinBox();self.hi=QtWidgets.QDoubleSpinBox();self.amin=QtWidgets.QDoubleSpinBox();self.amax=QtWidgets.QDoubleSpinBox()
         for s,v,label in [(self.lo,0,"X min"),(self.hi,10000,"X max"),(self.amin,0,"Y min"),(self.amax,1e9,"Y max")]:
             s.setRange(-1e12,1e12);s.setDecimals(3);s.setValue(v);bar.addWidget(QtWidgets.QLabel(label));bar.addWidget(s)
         self.auto=QtWidgets.QPushButton("Pick peaks");self.clear=QtWidgets.QPushButton("Clear");bar.addWidget(self.auto);bar.addWidget(self.clear)
+        self.pick_all=QtWidgets.QPushButton("Pick all");bar.addWidget(self.pick_all);self.pick_all.clicked.connect(self.auto_all)
         self.tabs=QtWidgets.QTabWidget();l.addWidget(self.tabs,3);self.table=QtWidgets.QTableWidget(0,4);self.table.setHorizontalHeaderLabels(["Plot","Series","X","Y"]);self.table.horizontalHeader().setSectionResizeMode(QtWidgets.QHeaderView.ResizeMode.Stretch);l.addWidget(self.table,1)
         row=QtWidgets.QHBoxLayout();l.addLayout(row)
-        for label,fn in [("Print selected",lambda:self.output(False,False)),("Print all",lambda:self.output(True,False)),("PDF selected",lambda:self.output(False,True)),("PDF all",lambda:self.output(True,True)),("Word all + data",self.word)]:
+        for label,fn in [("Print selected",lambda:self.output(False,False)),("Print all",lambda:self.output(True,False)),("PDF selected",lambda:self.output(False,True)),("PDF all",lambda:self.output(True,True)),("Word selected + data",lambda:self.word(False)),("Word all + data",lambda:self.word(True)),("Batch channels",self.batch_live),("Tile plots",self.tile)]:
             b=QtWidgets.QPushButton(label);b.clicked.connect(fn);row.addWidget(b)
         self.auto.clicked.connect(self.pick_auto);self.clear.clicked.connect(self.clear_points);self.pick.currentTextChanged.connect(self.select)
         for p,z in list(owner.graphs.items.items()):
@@ -66,7 +78,7 @@ class PlotReview(QtWidgets.QDialog):
             if data:self.add_plot(z["key"],data)
     def add_plot(self,title,data):
         if title in self.plots:title+=f" ({len(self.plots)+1})"
-        p=pg.PlotWidget(background="w");p.setTitle(title);p.showGrid(x=True,y=True);p.addLegend()
+        p=pg.PlotWidget(background="#192739" if self.owner.dark else "w");p.setTitle(title);p.showGrid(x=True,y=True);p.addLegend()
         for i,(name,x,y) in enumerate(data):p.plot(x,y,pen=pg.mkPen(pg.intColor(i,max(1,len(data))),width=1.3),name=name)
         p.scene().sigMouseClicked.connect(lambda ev,t=title:self.manual(t,ev))
         self.plots[title]=p;self.series[title]=data;self.points[title]=[];self.markers[title]=[];self.tabs.addTab(p,title);self.pick.addItem(title)
@@ -77,8 +89,10 @@ class PlotReview(QtWidgets.QDialog):
         item=pg.ScatterPlotItem([x],[y],symbol="o",size=9,brush="#e76f51");p.addItem(item);self.markers[title].append(item)
         r=self.table.rowCount();self.table.insertRow(r)
         for j,v in enumerate((title,name,f"{x:.8g}",f"{y:.8g}")):self.table.setItem(r,j,QtWidgets.QTableWidgetItem(v))
-    def pick_auto(self):
-        title=self.pick.currentText()
+    def auto_all(self):
+        for title in self.series:self.pick_auto(title)
+    def pick_auto(self,title=None):
+        if not isinstance(title,str):title=self.pick.currentText()
         if title not in self.series:return
         try:
             for name,x,y in self.series[title]:
@@ -88,7 +102,14 @@ class PlotReview(QtWidgets.QDialog):
         if event.button()!=QtCore.Qt.MouseButton.LeftButton:return
         p=self.plots[title]
         if not p.sceneBoundingRect().contains(event.scenePos()):return
-        x=p.plotItem.vb.mapSceneToView(event.scenePos()).x();name,a,b=self.series[title][0];k=int(np.argmin(np.abs(a-x)));self.add_point(title,name,float(a[k]),float(b[k]))
+        pos=p.plotItem.vb.mapSceneToView(event.scenePos());x=pos.x();y=pos.y()
+        candidates=[]
+        for name,a,b in self.series[title]:
+            valid=np.flatnonzero((a>=self.lo.value())&(a<=self.hi.value())&(b>=self.amin.value())&(b<=self.amax.value())&np.isfinite(b))
+            if len(valid):
+                k=valid[np.argmin(np.abs(a[valid]-x))];candidates.append((abs(float(b[k])-y),name,float(a[k]),float(b[k])))
+        if candidates:
+            _,name,a,b=min(candidates);self.add_point(title,name,a,b)
     def clear_points(self):
         self.table.setRowCount(0)
         for title,p in self.plots.items():
@@ -104,10 +125,24 @@ class PlotReview(QtWidgets.QDialog):
             path,_=QtWidgets.QFileDialog.getSaveFileName(self,"Plot report","plots.pdf","PDF (*.pdf)")
             if not path:return
         report(chosen,self.points,path,self)
-    def word(self):
+    def batch_live(self):
+        if self.owner.displayed is None:return
+        f,r,*_=self.owner.displayed;ids=self.owner.selected();a=r["amplitude"]
+        if a is None:return
+        for i in ids:
+            name=f"CH{i+1:03d}";self.add_plot(name+" FFT",[(name,r["frequency"].copy(),a[i].copy())]);self.add_plot(name+" time",[(name,np.arange(f.data.shape[1])*1000/f.fs,f.data[i].copy())])
+    def tile(self):
+        dialog=QtWidgets.QDialog(self);dialog.setWindowTitle("Tiled review");dialog.resize(1100,800);outer=QtWidgets.QVBoxLayout(dialog);scroll=QtWidgets.QScrollArea();scroll.setWidgetResizable(True);outer.addWidget(scroll);body=QtWidgets.QWidget();grid=QtWidgets.QGridLayout(body);scroll.setWidget(body)
+        for i,(title,rows) in enumerate(self.series.items()):
+            p=pg.PlotWidget(background="#192739" if self.owner.dark else "w");p.setMinimumHeight(240);p.setTitle(title);p.addLegend();p.showGrid(x=True,y=True)
+            for j,(name,x,y) in enumerate(rows):p.plot(x,y,name=name,pen=pg.intColor(j,max(1,len(rows))))
+            grid.addWidget(p,i//2,i%2)
+        self.tile_windows.append(dialog);dialog.finished.connect(lambda:self.tile_windows.remove(dialog) if dialog in self.tile_windows else None);dialog.show()
+    def word(self,all_=True):
         if not self.plots:return
         path,_=QtWidgets.QFileDialog.getSaveFileName(self,"Word plot report","plots.docx","Word (*.docx)")
-        if path:word_report(list(self.plots.items()),self.series,self.points,path)
+        if path:
+            chosen=self.chosen(all_);word_report(chosen,{k:self.series[k] for k,_ in chosen},self.points,path)
 class Waterfall(QtWidgets.QDialog):
     def __init__(self,owner):
         super().__init__(owner);self.owner=owner;self.setWindowTitle("Live FFT waterfall");self.resize(900,580);self.rows=[];self.key=None;self.last=None

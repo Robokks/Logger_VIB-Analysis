@@ -12,6 +12,7 @@ class RunReview(PlotReview):
         for label,widget in [("Channel",self.channel),("Start s",self.start),("Length s",self.seconds)]:bar.addWidget(QtWidgets.QLabel(label));bar.addWidget(widget)
         for label,fn in [("Add recorded run",self.add_run),("Compare",self.compare),("Import UFF",self.uff),("Export data",self.export_data)]:
             b=QtWidgets.QPushButton(label);b.clicked.connect(fn);bar.addWidget(b)
+        self.all_channels=QtWidgets.QCheckBox("All captured channels");bar.addWidget(self.all_channels)
         self.info=QtWidgets.QLabel("Choose a capture folder; incomplete captures are read-only and flagged.");self.info.setWordWrap(True);self.layout().insertWidget(1,self.info)
     def fail(self,e):self.info.setText(str(e))
     def add_run(self):
@@ -23,10 +24,13 @@ class RunReview(PlotReview):
     def chosen_signals(self):
         data=[]
         for r in self.runs:
-            ch=self.channel.currentText()
-            if ch in r.ids:
-                x,y=r.extract(ch,round(self.start.value()*r.fs),min(2_000_000,max(1,round(self.seconds.value()*r.fs))))
-                data.append((r.path.name+" "+ch,x,y,r.rows[ch][3]))
+            channels=r.ids if self.all_channels.isChecked() else [self.channel.currentText()]
+            n=min(2_000_000,max(1,round(self.seconds.value()*r.fs)))
+            if n*len(channels)>8_000_000:raise ValueError("Shorten selection to <=8 million sample values per run")
+            for ch in channels:
+                if ch in r.ids:
+                    x,y=r.extract(ch,round(self.start.value()*r.fs),n)
+                    data.append((r.path.name+" "+ch,x,y,r.rows[ch][3]))
         return data+self.input_series
     def compare(self):
         try:
