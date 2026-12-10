@@ -46,6 +46,7 @@ jobs:
       - run: python tests/test_workstation_ui.py
         env:
           QT_QPA_PLATFORM: windows
+      - run: python tests/test_part5_random.py
       - run: python tests/test_part4_sine.py
       - run: python tests/test_part3_data.py
       - name: Part 2 plot reports and picking

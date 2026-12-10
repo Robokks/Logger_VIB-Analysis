@@ -443,7 +443,7 @@ class Dashboard(QtWidgets.QMainWindow):
         l=self.page(scroll=True);g=QtWidgets.QGroupBox("Source connection");form=QtWidgets.QFormLayout(g);self.host=QtWidgets.QLineEdit("127.0.0.1");self.port=self.spin(1,65535,5501)
         form.addRow("Transport",QtWidgets.QLabel("TCP • VIB1 Float32"));form.addRow("Simulator IP",self.host);form.addRow("Port",self.port);l.addWidget(g)
         g=QtWidgets.QGroupBox("Analysis configuration");f=QtWidgets.QFormLayout(g);self.analysis=QtWidgets.QComboBox();self.analysis.addItems(["Live / FFT","Random / FRF","Swept sine","Transient / SRS"])
-        self.fft=QtWidgets.QComboBox();self.fft.addItems(["512","1024","2048","4096","8192","16384","32768"]);self.fft.setCurrentText("2048")
+        self.fft=QtWidgets.QComboBox();self.fft.addItems(["512","1024","2048","4096","8192","16384","32768"]);self.fft.setCurrentText("2048");self.fft.setEditable(True);self.fft.setToolTip("Even FFT length 200–32768 (100–16384 spectral lines)")
         self.overlap=self.spin(0,90,0);self.overlap.setSuffix(" %");self.window=QtWidgets.QComboBox();self.window.addItems(["Rectangular","Hann","Blackman","Exponential","Kaiser"]);self.window.setCurrentIndex(1)
         self.avg=self.spin(1,1000,1);self.mode=QtWidgets.QComboBox();self.mode.addItems(["Linear","Exponential","Peak hold"]);self.reference=self.spin(1,160,1)
         for name,w in [("Run mode",self.analysis),("FFT length",self.fft),("Overlap",self.overlap),("Window",self.window),("Averages",self.avg),("Average mode",self.mode),("Reference / event channel",self.reference)]:f.addRow(name,w)
