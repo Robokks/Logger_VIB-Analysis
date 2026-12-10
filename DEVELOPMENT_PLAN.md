@@ -127,3 +127,5 @@ Added all-channel optional live SRS, TDMS prefix recovery, reliable TCP and slow
 Run #105 passed the PDF lock fix (full Windows suite). TDMS failed-segment recovery preserves the last committed prefix; injected partial segment test added. Latest full verification pending.
 
 Experimental Network Streams source selection via optional nwstreams package: strict one-frame String element, reverse reliable ACK/HELLO, same independent pipeline. Stand-in endpoint replay regression compares every sample. Actual LabVIEW/NI Network Streams NOT RUN. Added explicit first/replay response index validation. No merge.
+
+Run #107: 128-channel fixed, swept sine, random tests passed; both slow-disk/slow-DSP disconnect tests matched every one of 10,485,760 samples each. All-channel SRS failed because the read capacity still counted only one channel; corrected to len(output). Simulator adds eight-block source spool and reports queue/backpressure. New regression and latest Windows CI pending; no merge.

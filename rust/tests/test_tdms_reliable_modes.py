@@ -80,7 +80,7 @@ class Recording(unittest.TestCase):
                             expect=oracle.block(i*5120,5120);expect[2]=expect[2]*np.float32(2)+np.float32(.5)
                             for j,ch in enumerate(r.ids):np.testing.assert_array_equal(actual[ch][i*5120:(i+1)*5120],expect[j])
                     self.assertGreaterEqual(rx.pipeline.reconnects,1);self.assertGreater(rx.pipeline.skipped,0);self.assertIsNone(rx.pipeline.failure)
-                    self.assertGreaterEqual(server.replays,1);self.assertLessEqual(rx.pipeline.raw.qsize(),8)
+                    self.assertGreaterEqual(server.replays,1);self.assertLessEqual(rx.pipeline.raw.qsize(),8);self.assertGreaterEqual(server.replay.high_water,2);self.assertLessEqual(server.replay.high_water,8)
                     print(f"128-channel replay: {r.count*128:,} samples identical, partial={partial}, analysis skips={rx.pipeline.skipped}, reconnects={rx.pipeline.reconnects}",flush=True)
                 finally:
                     rx.stop();self.assertTrue(rx.wait(15000));server.stop();thread.join(12)
@@ -97,12 +97,12 @@ class Recording(unittest.TestCase):
                     def ready():
                         if w.frame is None:return False
                         q=w.frame[1].get(key)
-                        return q is not None and (key!="shock" or q[0].state==2)
+                        return q is not None and (key!="shock" or q[0].state==2) and (key!="cross" or q["info"].segments>=4)
                     self.assertTrue(wait(ready,25),w.note.text()+" "+w.transport_health.text())
                     f,r,*_=w.frame;self.assertEqual(f.data.shape,(128,5120));self.assertEqual(len(r["stats"]),128);self.assertEqual(r["amplitude"].shape,(128,1025))
                     self.assertIsNone(w.worker.pipeline.failure)
                     if key=="amplitude":
-                        hz=r["frequency"];np.testing.assert_allclose(hz[np.argmax(r["amplitude"],axis=1)],1000+50*(np.arange(128)%20))
+                        hz=r["frequency"];np.testing.assert_allclose(hz[np.argmax(r["amplitude"],axis=1)],1000+50*(np.arange(128)%20));np.testing.assert_allclose(np.max(r["amplitude"],axis=1),1+np.arange(128)*.01,rtol=1e-5)
                     elif key=="sine":
                         info,rows=r["sine"];self.assertEqual(len(rows),128);self.assertAlmostEqual(info.frequency_hz,600+600*info.center_sample/FS,delta=2);self.assertAlmostEqual(rows[-1]["transmissibility"],2.27,delta=.04)
                     elif key=="cross":

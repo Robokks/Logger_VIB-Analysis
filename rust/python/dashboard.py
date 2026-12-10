@@ -74,7 +74,7 @@ class Receiver(QtCore.QThread):
                         r["events"]=tuple(self.events);r["analysis_skipped"]=self.pipeline.skipped
                         self.latest.put((f,r,self.trigger,self.pipeline.committed,time.monotonic()-start));self.pipeline.analysis_failure=""
                     except Exception as exc:
-                        self.pipeline.analysis_failure=str(exc);expected=None
+                        self.pipeline.analysis_failure=str(exc);self.pipeline.last_analysis_error=str(exc);expected=None
                         # DSP failure must not terminate or block the recorder.
                         time.sleep(.01)
             finally:stack.close()
@@ -621,7 +621,7 @@ class Dashboard(QtWidgets.QMainWindow):
         if not self.worker:return
         pipeline=getattr(self.worker,"pipeline",None)
         if pipeline:
-            self.transport_health.setText(f"Received {pipeline.received:,} | writer accepted {pipeline.committed:,} | analysis skipped {pipeline.skipped:,} | reconnects {pipeline.reconnects} | "+(pipeline.failure or pipeline.analysis_failure or "Healthy"))
+            self.transport_health.setText(f"Received {pipeline.received:,} | writer accepted {pipeline.committed:,} | analysis skipped {pipeline.skipped:,} | reconnects {pipeline.reconnects} | "+(pipeline.failure or pipeline.analysis_failure or ("Previous DSP error: "+pipeline.last_analysis_error if getattr(pipeline,"last_analysis_error","") else "Healthy")))
         value=self.worker.latest.take()
         if value is not None:self.frame=value
         if self.frame is None:return

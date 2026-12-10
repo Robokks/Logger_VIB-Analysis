@@ -69,7 +69,7 @@ class Shock(Handle):
                     check(self._finish(self._require()),"SRS finish")
         if self.event is None or (self.preprocess and self.remaining):return None
         info=ShockInfo();r=(ShockBin*(self.freq.size*self.channels))()
-        rc=self._read(self._require(),C.byref(info),r,self.freq.size)
+        rc=self._read(self._require(),C.byref(info),r,len(r))
         if rc==-4:return None
         check(rc,"SRS read")
         self.all_result=np.ctypeslib.as_array(r).copy().reshape(self.channels,-1)

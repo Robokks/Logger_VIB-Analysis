@@ -61,15 +61,15 @@ class Server:
         self.host=host;self.port=port;self.channels=channels;self.dll=dll;self.limit=limit
         self.threshold=threshold;self.trigger_channel=trigger_channel;self.falling=falling
         self.stop_event=threading.Event();self.ready=threading.Event();self.arm=threading.Event();self.manual=threading.Event();self.impulse=threading.Event()
-        self.error=None;self.status="Idle";self.sent=0;self.run_id=0
+        self.error=None;self.status="Idle";self.sent=0;self.run_id=0;self.replay=None
     def stop(self):self.stop_event.set()
     def serve(self):
+        replay=None
         try:
             lib=load_dll(self.dll)
             with socket.socket() as listener:
                 listener.bind((self.host,self.port));listener.listen(1);listener.settimeout(.25)
                 self.port=listener.getsockname()[1];self.status="Listening";self.ready.set()
-                replay=None
                 while not self.stop_event.is_set():
                     try:client,addr=listener.accept()
                     except socket.timeout:continue
@@ -79,7 +79,8 @@ class Server:
                         if self.reliable:
                             from reliable_tcp import ReplaySender
                             if replay is None or replay.finished:
-                                self.sent=0;self.run_id+=1;replay=ReplaySender(self._frames(lib),self.run_id)
+                                if replay:replay.close()
+                                self.sent=0;self.run_id+=1;replay=ReplaySender(self._frames(lib),self.run_id);self.replay=replay
                             else:self.replays+=1
                             def force(f):
                                 if not self._forced and self.disconnect_at is not None and f.seq==self.disconnect_at:self._forced=True;return "partial" if self.disconnect_partial else "ack"
@@ -96,6 +97,7 @@ class Server:
                     if self.limit is not None and (not self.reliable or replay.finished):break
         except Exception as exc:self.error=str(exc);self.status="Fault"
         finally:
+            if replay:replay.close()
             if self.error is None:self.status="Stopped"
             self.ready.set()
     def _stream(self,lib,client):

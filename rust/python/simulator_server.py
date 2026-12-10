@@ -28,7 +28,7 @@ def gui(args):
         s=state["server"];running=bool(state["thread"] and state["thread"].is_alive())
         start.setEnabled(not running);stop.setEnabled(running);arm.setEnabled(running);manual.setEnabled(running);impulse.setEnabled(running)
         for control in (host,port,ch,trigger,threshold,polarity,rate,signal,reliable):control.setEnabled(not running)
-        if s:status.setText(f"{s.status} | {s.host}:{s.port} | {s.sent:,} blocks | {s.channels*s.fs*4/1e6:.2f} MB/s target"+(f" | {s.error}" if s.error else ""))
+        if s:status.setText(f"{s.status} | {s.host}:{s.port} | {s.sent:,} generated blocks | {s.channels*s.fs*4/1e6:.2f} MB/s target"+(f" | spool {s.replay.queue.qsize()}/8 | reconnects {s.replays} | backpressure {s.replay.backpressure}" if s.replay else "")+(f" | {s.error}" if s.error else ""))
     start.clicked.connect(begin);stop.clicked.connect(halt);arm.clicked.connect(lambda:state["server"] and state["server"].arm.set());manual.clicked.connect(lambda:state["server"] and state["server"].manual.set())
     impulse.clicked.connect(lambda:state["server"] and state["server"].impulse.set())
     timer=QtCore.QTimer(win);timer.timeout.connect(tick);timer.start(100);tick()

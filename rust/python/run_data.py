@@ -41,6 +41,15 @@ class Run:
         if self.state=="COMPLETE" and (self.trailing or self.count!=self.meta["samples_per_channel"]):raise ValueError("Complete recording size mismatch")
         if self.count<1:raise ValueError("No complete sample rows")
         self.data=np.memmap(p,dtype="<f4",mode="r",shape=(self.count,len(self.ids)))
+    def close(self):
+        recovery=getattr(self,"recovery",None)
+        if recovery is not None:recovery.cleanup();self.recovery=None
+        data=getattr(self,"data",None)
+        if data is not None:
+            data._mmap.close();self.data=None
+    def __del__(self):
+        try:self.close()
+        except Exception:pass
     def extract(self,channel,start=0,count=102400,engineering=True):
         if channel not in self.ids or start<0 or count<1 or count>2_000_000 or start>=self.count:raise ValueError("Invalid channel or range (max 2M samples per selection)")
         if self.tdms:
