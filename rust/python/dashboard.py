@@ -328,35 +328,6 @@ class Dashboard(QtWidgets.QMainWindow):
             self.empty_items[self.frf].hide();self.empty_items[self.coherence].hide()
         else:
             self.frf_line.setData([],[]);self.coherence_line.setData([],[]);self.empty_items[self.frf].show();self.empty_items[self.coherence].show()
-    def navigate(self,i):
-        if 0<=i<len(self.PAGES):self.pages.setCurrentIndex(i);self.heading.setText(self.PAGES[i])
-    def page(self):
-        p=QtWidgets.QWidget();l=QtWidgets.QVBoxLayout(p);l.setContentsMargins(0,4,0,0);l.setSpacing(8);self.pages.addWidget(p);return l
-    def plot(self,title,y,x,color):
-        p=pg.PlotWidget(background="w");p.setTitle(title,color="#24344a",size="11pt");p.setLabel("left",y);p.setLabel("bottom",x);p.showGrid(x=True,y=True,alpha=.16)
-        for k in ("bottom","left"):p.getAxis(k).setTextPen("#52677e");p.getAxis(k).setPen("#b9c7d5")
-        p.setDownsampling(auto=True,mode="peak");p.setClipToView(True);return p,p.plot(pen=pg.mkPen(color,width=1.5))
-    def table_widget(self,cols):
-        t=QtWidgets.QTableWidget(0,len(cols));t.setHorizontalHeaderLabels(cols);t.verticalHeader().hide();t.setAlternatingRowColors(True);t.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectionBehavior.SelectRows)
-        t.horizontalHeader().setSectionResizeMode(QtWidgets.QHeaderView.ResizeMode.Stretch);t.setEditTriggers(QtWidgets.QAbstractItemView.EditTrigger.NoEditTriggers);t.verticalHeader().setDefaultSectionSize(25);return t
-    def make_live(self):
-        l=self.page();bar=QtWidgets.QHBoxLayout();self.channel=QtWidgets.QComboBox();self.channel.addItem("CH001");self.channel.setMinimumWidth(145)
-        self.overlay=QtWidgets.QComboBox();self.overlay.addItem("No overlay");self.overlay.setMinimumWidth(130)
-        self.freeze=QtWidgets.QCheckBox("Freeze display");self.export_btn=QtWidgets.QPushButton("Export FFT CSV");self.autoscale=QtWidgets.QPushButton("Auto scale")
-        for w in (QtWidgets.QLabel("Channel"),self.channel,QtWidgets.QLabel("Compare"),self.overlay,self.freeze):bar.addWidget(w)
-        bar.addStretch();bar.addWidget(self.autoscale);bar.addWidget(self.export_btn);l.addLayout(bar)
-        sp=QtWidgets.QSplitter();l.addWidget(sp,1);p=QtWidgets.QWidget();pl=QtWidgets.QVBoxLayout(p);pl.setContentsMargins(0,0,0,0)
-        self.wave,self.wave_line=self.plot("Time waveform","Amplitude","Time (ms)",self.COLORS[0]);self.spec,self.spec_line=self.plot("FFT peak amplitude","Amplitude","Frequency (Hz)",self.COLORS[2])
-        self.wave_overlay=self.wave.plot(pen=pg.mkPen(self.COLORS[1],width=1.2));self.spec_overlay=self.spec.plot(pen=pg.mkPen(self.COLORS[1],width=1.2))
-        self.trigger_marker=pg.InfiniteLine(angle=90,movable=False,pen=pg.mkPen("#c44b47",width=1.5));self.wave.addItem(self.trigger_marker);self.trigger_marker.hide()
-        self.cursor_line=pg.InfiniteLine(angle=90,movable=True,pen=pg.mkPen("#64748b",style=QtCore.Qt.PenStyle.DashLine));self.spec.addItem(self.cursor_line);self.cursor_line.hide()
-        pl.addWidget(self.wave,1);pl.addWidget(self.spec,1);sp.addWidget(p)
-        g=QtWidgets.QGroupBox("Channel readings");gl=QtWidgets.QVBoxLayout(g);self.search=QtWidgets.QLineEdit();self.search.setPlaceholderText("Find channel…");gl.addWidget(self.search)
-        self.table=self.table_widget(["Channel","RMS","Min","Max","Peak"]);gl.addWidget(self.table);sp.addWidget(g);sp.setSizes([900,365]);sp.setStretchFactor(0,3);sp.setStretchFactor(1,1)
-        self.cursor=QtWidgets.QCheckBox("FFT cursor");self.cursor_value=QtWidgets.QLabel("—");bottom=QtWidgets.QHBoxLayout();bottom.addWidget(self.cursor);bottom.addWidget(self.cursor_value);bottom.addStretch();l.addLayout(bottom)
-        self.cursor.toggled.connect(self.cursor_line.setVisible);self.cursor_line.sigPositionChanged.connect(self.update_cursor);self.search.textChanged.connect(self.filter_channels)
-        self.table.cellClicked.connect(lambda r,c:self.channel.setCurrentIndex(r));self.export_btn.clicked.connect(self.export)
-        self.autoscale.clicked.connect(lambda:[p.enableAutoRange() for p in (self.wave,self.spec,self.psd,self.frf,self.coherence)])
     def make_random(self):
         l=self.page();self.random_note=QtWidgets.QLabel("PSD is available during every run. Select Random / FRF in Acquisition setup for reference-based FRF and coherence.");self.random_note.setWordWrap(True);l.addWidget(self.random_note)
         self.random_channel=QtWidgets.QComboBox();self.random_channel.addItem("CH001");l.addWidget(self.random_channel)
