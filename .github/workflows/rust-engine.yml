@@ -27,6 +27,7 @@ jobs:
       - run: python tests/test_filters_dll.py
       - run: python tests/test_math_dll.py
       - run: python tests/test_display_dll.py
+      - run: python tests/test_network_dll.py
       - uses: actions/upload-artifact@v4
         with:
           name: vibration-engine-windows-x64
@@ -34,4 +35,6 @@ jobs:
             rust/target/release/vibration_engine.dll
             rust/include/*.h
             rust/tests/*.py
+            rust/tests/fixtures/*
+            rust/python/*.py
           if-no-files-found: error
