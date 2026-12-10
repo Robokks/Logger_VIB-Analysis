@@ -17,6 +17,40 @@ def load_pdf(path):
     buf=QtCore.QBuffer();buf.setData(QtCore.QByteArray(path.read_bytes()));buf.open(QtCore.QIODevice.OpenModeFlag.ReadOnly)
     doc=QtPdf.QPdfDocument();doc.load(buf);return doc,buf
 class RecordedBatch(unittest.TestCase):
+    def test_whole_run_burst_and_persistent_tdms(self):
+        from nptdms import TdmsFile
+        from datetime import datetime
+        fs=102400.;count=30*int(fs)
+        with tempfile.TemporaryDirectory() as tmp:
+            e=EventCapture(defaults(),1,fs,tmp,30,"Manual",0,0,storage="TDMS engineering")
+            # 10 s burst in the middle, absent in the last FFT window.
+            for i,start in enumerate(range(0,count,51200)):
+                time=(start+np.arange(min(51200,count-start)))/fs
+                y=(np.sin(2*np.pi*1000*time)+2*np.sin(2*np.pi*3000*time)*((time>=10)&(time<20))).astype(np.float32)[None,:]
+                e.feed(Frame(1,i,start,NO_TRIGGER,fs,0,y),y,True)
+            self.assertEqual(e.state,"COMPLETE")
+            import json
+            meta=json.loads((e.path/"event.json").read_text())
+            self.assertIsNotNone(datetime.fromisoformat(meta["start_datetime_utc"]).tzinfo)
+            self.assertIsNotNone(datetime.fromisoformat(meta["start_datetime_local"]).tzinfo)
+            with patch.object(TdmsFile,"open",wraps=TdmsFile.open) as opened:
+                run=Run(e.path)
+                try:
+                    s=Settings(seconds=30,lines=512,averages=1,window=0,fmax=4000,amin=.8,entire=True)
+                    row=next(report_rows(run,["CH001"],s,load_dll()))
+                    self.assertEqual(row["count"],count);self.assertEqual(row["segments"],3000)
+                    for f,amp in ((1000,1),(3000,2)):
+                        k=np.argmin(abs(row["f"]-f));self.assertAlmostEqual(row["amplitude"][k],amp,places=5)
+                        self.assertTrue(any(abs(p-f)<1 for p,a in row["peaks"]))
+                    self.assertLess(row["averaged_amplitude"][30],.01)
+                    self.assertEqual(run.selection(0,30),(0,count))
+                    x,y=run.extract_range("CH001",0,count);self.assertEqual(len(y),count);self.assertAlmostEqual(x[-1],(count-1)/fs)
+                    self.assertEqual(opened.call_count,1,"TDMS metadata must not be re-read per block")
+                    with self.assertRaisesRegex(ValueError,"memory limit"):run.selection(0,30,128)
+                    with self.assertRaisesRegex(ValueError,"exceeds available"):run.selection(1,30)
+                finally:run.close()
+            (e.path/"waveform.tdms").rename(e.path/"closed.tdms")
+
     def test_recorded_batch_all_subset_peaks_pdf(self):
         app=QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
         w=Dashboard();v=OfflineReview(w);fs=102400.;t=np.arange(10240)/fs
