@@ -18,7 +18,10 @@ class DesktopMenus:
         m=bar.addMenu("&View");add(m,"theme","Toggle light / dark","Ctrl+T",lambda:w.theme.setCurrentIndex(1-w.theme.currentIndex()));add(m,"overlay","Overlay","Ctrl+Shift+0",lambda:w.layout_mode.setCurrentText("Overlay"))
         for i,n in enumerate((1,4,8,16),1):add(m,f"grid{n}",f"{n} plot grid",f"Ctrl+Shift+{i}",lambda n=n:self.grid(n))
         self.panel=add(m,"panel","Channel panel","Ctrl+P",self.toggle_panel,True);self.panel.setChecked(True);add(m,"properties","Graph properties…","Ctrl+G",self.properties)
-        m=bar.addMenu("&Help");add(m,"about","About","F1",self.about);self.sync(False)
+        add(m,"plot_review","Plot review / peak reports…","Ctrl+Shift+R",lambda:self.review(False));add(m,"waterfall","Live waterfall…","Ctrl+W",lambda:self.review(True));m=bar.addMenu("&Help");add(m,"about","About","F1",self.about);self.sync(False)
+    def review(self,waterfall):
+        from display_workbench import PlotReview,Waterfall
+        dialog=(Waterfall if waterfall else PlotReview)(self.w);dialog.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose);dialog.show()
     def sync(self,running):
         self.actions["connect"].setEnabled(not running);self.actions["disconnect"].setEnabled(running)
     def analysis(self,i):
