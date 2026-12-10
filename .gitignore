@@ -1,3 +1,10 @@
 /rust/target/
 __pycache__/
 *.pyc
+
+/rust/dist/
+/rust/abi_smoke.exe
+/rust/abi_smoke.obj
+/rust/endurance-smoke.json
+/rust/dependency-tree.txt
+/rust/dll-dependencies.txt
