@@ -17,6 +17,24 @@ def load_pdf(path):
     buf=QtCore.QBuffer();buf.setData(QtCore.QByteArray(path.read_bytes()));buf.open(QtCore.QIODevice.OpenModeFlag.ReadOnly)
     doc=QtPdf.QPdfDocument();doc.load(buf);return doc,buf
 class RecordedBatch(unittest.TestCase):
+    def test_full_run_selection_and_warning(self):
+        app=QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        from run_review import RunReview
+        from types import SimpleNamespace
+        run=SimpleNamespace(count=6_144_001,fs=102400.)
+        run.selection=lambda *args,**kw:Run.selection(run,*args,**kw)
+        w=Dashboard();v=RunReview(w);off=OfflineReview(w)
+        try:
+            for dialog in (v,off):
+                dialog.seconds.setValue(60);self.assertEqual(dialog.seconds.value(),60)
+                self.assertEqual(dialog.selected_range(run),(0,6_144_000))
+                dialog.start.setValue(5);dialog.entire_run.setChecked(True)
+                self.assertFalse(dialog.seconds.isEnabled());self.assertFalse(dialog.start.isEnabled());self.assertEqual(dialog.selected_range(run),(0,6_144_001))
+                with self.assertRaisesRegex(ValueError,"memory limit"):dialog.selected_range(run,2)
+                dialog.entire_run.setChecked(False);self.assertTrue(dialog.seconds.isEnabled())
+                dialog.seconds.setValue(600);self.assertEqual(dialog.seconds.value(),600)
+                with self.assertRaisesRegex(ValueError,"exceeds available"):dialog.selected_range(run)
+        finally:v.close();off.close();w.close()
     def test_review_closes_persistent_reader(self):
         from run_review import RunReview
         app=QtWidgets.QApplication.instance() or QtWidgets.QApplication([])

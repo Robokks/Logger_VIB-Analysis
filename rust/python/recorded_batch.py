@@ -179,7 +179,7 @@ class RecordedBatchDialog(QtWidgets.QDialog):
         l=QtWidgets.QVBoxLayout(self);form=QtWidgets.QFormLayout();l.addLayout(form)
         self.run=QtWidgets.QComboBox();self.run.addItems([r.path.name for r in owner.runs]);form.addRow("Recorded run",self.run)
         self.whole=QtWidgets.QCheckBox("Entire recorded run");form.addRow("Time selection",self.whole)
-        self.start=self.number(0,86400,owner.start.value(),6);self.seconds=self.number(.000001,86400,owner.seconds.value(),6)
+        self.start=self.number(0,1e12,owner.start.value(),6);self.seconds=self.number(.000001,1e12,owner.seconds.value(),6)
         row=QtWidgets.QHBoxLayout();row.addWidget(QtWidgets.QLabel("Start (s)"));row.addWidget(self.start);row.addWidget(QtWidgets.QLabel("Length (s)"));row.addWidget(self.seconds);form.addRow("Selected interval",row)
         self.lines=self.number(100,16384,int(owner.lines.value()) if hasattr(owner,"lines") else 1024,0);self.avg=self.number(1,1000,int(owner.averages.value()) if hasattr(owner,"averages") else 1,0)
         self.window=QtWidgets.QComboBox();self.window.addItems(WINDOWS);self.window.setCurrentIndex(owner.random_window.currentIndex() if hasattr(owner,"random_window") else 1)
@@ -202,7 +202,7 @@ class RecordedBatchDialog(QtWidgets.QDialog):
         for b in (self.pdf,self.print,close):row.addWidget(b)
         self.pdf.clicked.connect(lambda:self.generate(True));self.print.clicked.connect(lambda:self.generate(False));close.clicked.connect(self.reject)
         self.list.itemChanged.connect(self.selection_changed);self.run.currentIndexChanged.connect(self.load_run);self.whole.toggled.connect(lambda on:(self.start.setEnabled(not on),self.seconds.setEnabled(not on)))
-        self.load_run()
+        self.load_run();self.whole.setChecked(owner.entire_run.isChecked())
     def number(self,lo,hi,val,dec):
         q=QtWidgets.QDoubleSpinBox();q.setDecimals(dec);q.setRange(lo,hi);q.setValue(val);return q
     def load_run(self,*args):

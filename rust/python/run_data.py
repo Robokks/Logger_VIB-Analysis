@@ -64,8 +64,8 @@ class Run:
     def __del__(self):
         try:self.close()
         except Exception:pass
-    def selection(self,start_seconds,seconds,channels=1,max_values=8_000_000):
-        start=round(start_seconds*self.fs);count=round(seconds*self.fs)
+    def selection(self,start_seconds,seconds,channels=1,max_values=8_000_000,entire=False):
+        start=0 if entire else round(start_seconds*self.fs);count=self.count if entire else round(seconds*self.fs)
         if start<0 or count<1 or start+count>self.count:raise ValueError(f"Requested {seconds:g} s from {start_seconds:g} s exceeds available recorded duration {self.count/self.fs:g} s")
         if count*channels>max_values:raise ValueError(f"Selection {count:,} samples/channel × {channels} exceeds {max_values:,} sample-value memory limit. Shorten interval or use streaming recorded batch report.")
         return start,count

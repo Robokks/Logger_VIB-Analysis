@@ -8,7 +8,8 @@ class RunReview(PlotReview):
         super().__init__(owner,include_live=False);self.setWindowTitle("Recorded data / run comparison");self.runs=[];self.input_series=[]
         bar=QtWidgets.QHBoxLayout();self.layout().insertLayout(0,bar)
         self.channel=QtWidgets.QComboBox();self.channel.setEditable(True);self.channel.addItems([f"CH{i+1:03d}" for i in range(160)])
-        self.start=QtWidgets.QDoubleSpinBox();self.start.setRange(0,86400);self.seconds=QtWidgets.QDoubleSpinBox();self.seconds.setRange(.001,30);self.seconds.setDecimals(3);self.seconds.setValue(1)
+        self.start=QtWidgets.QDoubleSpinBox();self.start.setDecimals(6);self.start.setRange(0,1e12);self.seconds=QtWidgets.QDoubleSpinBox();self.seconds.setDecimals(6);self.seconds.setRange(.000001,1e12);self.seconds.setValue(1)
+        self.entire_run=QtWidgets.QCheckBox("Entire run");self.entire_run.setToolTip("Every recorded sample of each run. Memory limits still apply; use streaming batch report for long selections.");self.entire_run.toggled.connect(lambda on:(self.start.setEnabled(not on),self.seconds.setEnabled(not on)));bar.addWidget(self.entire_run)
         for label,widget in [("Channel",self.channel),("Start s",self.start),("Length s",self.seconds)]:bar.addWidget(QtWidgets.QLabel(label));bar.addWidget(widget)
         for label,fn in [("Add recorded run",self.add_run),("Add TDMS",self.add_tdms),("Compare",self.compare),("Import UFF",self.uff),("Export data",self.export_data)]:
             b=QtWidgets.QPushButton(label);b.clicked.connect(fn);bar.addWidget(b)
@@ -41,11 +42,13 @@ class RunReview(PlotReview):
         if not self.runs:self.fail("Add a recorded run first");return
         from recorded_batch import RecordedBatchDialog
         dialog=RecordedBatchDialog(self);dialog.exec()
+    def selected_range(self,r,channels=1):
+        return r.selection(self.start.value(),self.seconds.value(),channels,entire=self.entire_run.isChecked())
     def chosen_signals(self):
         data=[]
         for r in self.runs:
             channels=r.ids if self.all_channels.isChecked() else [self.channel.currentText()]
-            start,n=r.selection(self.start.value(),self.seconds.value(),len(channels))
+            start,n=self.selected_range(r,len(channels))
             for ch in channels:
                 if ch in r.ids:
                     x,y=r.extract_range(ch,start,n)
