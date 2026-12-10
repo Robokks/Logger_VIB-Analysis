@@ -393,3 +393,5 @@ pub mod multi;
 pub mod sine;
 
 pub mod shock;
+
+pub mod octave;
