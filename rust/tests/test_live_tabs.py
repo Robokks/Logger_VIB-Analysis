@@ -96,7 +96,9 @@ class TestLiveTabs(unittest.TestCase):
     def test_enlarge_several_graphs(self):
         def check(win):
             self.assertTrue(wait(lambda:self.curves(win,win.psd,win.psd_line)))
-            button=win.enlarge_buttons[win.psd];self.assertFalse(button.isVisible())
+            button=win.enlarge_buttons[win.psd]
+            # The real mouse may already rest on the graph, so leave it first.
+            QtWidgets.QApplication.sendEvent(win.psd,QtCore.QEvent(QtCore.QEvent.Type.Leave));self.assertFalse(button.isVisible())
             QtWidgets.QApplication.sendEvent(win.psd,QtCore.QEvent(QtCore.QEvent.Type.Enter));self.assertTrue(button.isVisible())
             button.click();second=win.enlarge(win.coherence);button.click()
             self.assertEqual(len(win.enlarged()),2,"clicking again must reuse the window")
