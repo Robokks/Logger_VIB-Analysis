@@ -34,9 +34,7 @@ class DesktopMenus:
     def sync(self,running):
         self.actions["connect"].setEnabled(not running);self.actions["disconnect"].setEnabled(running)
     def analysis(self,i):
-        self.w.nav.setCurrentIndex(i)
-        if not self.w.worker or not self.w.worker.isRunning():self.w.analysis.setCurrentIndex(i)
-        elif self.w.analysis.currentIndex()!=i:self.w.note.setText("Disconnect before changing acquisition analysis mode.")
+        self.w.nav.setCurrentIndex(i);self.w.analysis.setCurrentIndex(i)
     def grid(self,n):
         self.w.nav.setCurrentIndex(0);self.w.grid_size.setCurrentText(str(n));self.w.layout_mode.setCurrentText("Grid")
     def toggle_panel(self):self.w.channel_panel.setVisible(self.panel.isChecked())

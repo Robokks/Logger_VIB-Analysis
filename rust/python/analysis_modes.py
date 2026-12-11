@@ -58,13 +58,24 @@ class Shock(Handle):
         self._read=bind(lib,"ve_shock_read",C.c_int32,[P,C.POINTER(ShockInfo),C.POINTER(ShockBin),SZ])
         self._h=bind(lib,"ve_shock_create",P,[U32,D,D,U32,U32,DP,SZ])(channels,fs,damping,2,b,self.freq.ctypes.data_as(DP),self.freq.size)
         if not self._h:raise ValueError("Invalid shock configuration")
-        self.raw=[];self.b=b;self.lp=lp;self.hp=hp;self.dc=dc;self.trend=trend;self.preprocess=bool(lp or hp or dc or trend);self.processed=None
+        self.raw=[];self.all_raw=[];self.processed_all=None;self.keep_all=channels>1 and self.total*channels*4<=128*1024**2;self.b=b;self.lp=lp;self.hp=hp;self.dc=dc;self.trend=trend;self.preprocess=bool(lp or hp or dc or trend);self.processed=None
         if self.preprocess and self.total*channels*4>128*1024**2:raise ValueError("All-channel SRS preprocessing exceeds 128 MiB input limit; shorten duration")
         if lp and not 0<lp<fs/2:raise ValueError("Invalid SRS low-pass cutoff")
         if hp and not 0<hp<lp:raise ValueError("Invalid SRS band-pass cutoff")
+    def abort(self):
+        """Discard a capture that lost samples so that the next trigger can start."""
+        zero=np.zeros(self.channels,np.float32)
+        self._push(self._require(),2**63,1,zero.ctypes.data_as(FP),zero.size) # wrong index invalidates the event
+        self.remaining=0;self.event=None;self.raw=[];self.full_raw=[];self.all_raw=[];self.processed_all=None;self.all_result=None
+    def waves(self):
+        """Captured waveform of every channel, or None when only one channel is kept."""
+        if not self.keep_all:return None
+        if self.preprocess:return self.processed_all
+        if len(self.all_raw)>1:self.all_raw=[np.concatenate(self.all_raw,axis=1)]
+        return self.all_raw[0] if self.all_raw else None
     def process(self,f):
         if self.remaining==0 and f.flags&1:
-            self.event=f.trigger;self.remaining=self.total;self.raw=[];self.full_raw=[];self.processed=None;self.all_result=None
+            self.event=f.trigger;self.remaining=self.total;self.raw=[];self.full_raw=[];self.processed=None;self.all_result=None;self.all_raw=[];self.processed_all=None
             check(self._begin(self._require(),f.run,f.trigger,f.trigger,None,0),"SRS begin")
         if self.remaining:
             start=max(0,self.event-f.first);n=min(self.remaining,f.data.shape[1]-start)
@@ -73,6 +84,7 @@ class Shock(Handle):
                 if not self.preprocess:check(self._push(self._require(),f.first+start,n,x.ctypes.data_as(FP),x.size),"SRS push")
                 else:self.full_raw.append(x.copy())
                 self.raw.append(x[self.ch if self.channels>1 else 0].copy());self.remaining-=n
+                if self.keep_all and not self.preprocess:self.all_raw.append(x.copy())
                 if self.remaining==0:
                     if self.preprocess:
                         from scipy.signal import butter,sosfilt,detrend
@@ -83,6 +95,7 @@ class Shock(Handle):
                             cutoff=[self.hp,self.lp] if self.hp else self.lp
                             y=sosfilt(butter(4,cutoff,btype="bandpass" if self.hp else "lowpass",fs=self.fs,output="sos"),y)
                         self.processed=np.ascontiguousarray(y[self.ch if self.channels>1 else 0],dtype=np.float32)
+                        if self.keep_all:self.processed_all=y.astype(np.float32)
                         for j in range(0,y.shape[1],self.b):
                             q=np.ascontiguousarray(y[:,j:j+self.b],dtype=np.float32)
                             check(self._push(self._require(),self.event+j,q.shape[1],q.ctypes.data_as(FP),q.size),"SRS processed push")

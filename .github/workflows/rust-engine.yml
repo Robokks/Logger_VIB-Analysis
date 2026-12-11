@@ -64,6 +64,10 @@ jobs:
         if: ${{ !cancelled() && steps.syntax.outcome == 'success' }}
         env:
           QT_QPA_PLATFORM: windows
+      - run: python tests/test_live_tabs.py
+        if: ${{ !cancelled() && steps.syntax.outcome == 'success' }}
+        env:
+          QT_QPA_PLATFORM: windows
       - name: Integrated offline workstation startup
         if: ${{ !cancelled() && steps.syntax.outcome == 'success' }}
         run: python tests/test_integrated_workbench.py

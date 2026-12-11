@@ -124,7 +124,7 @@ class Server:
                 if self.signal_mode!="Fixed tones":
                     y=x[self.trigger_channel];before=np.r_[y[0] if prev is None else prev,y[:-1]];prev=float(y[-1])
                     hits=np.flatnonzero((before>self.threshold)&(y<=self.threshold) if self.falling else (before<self.threshold)&(y>=self.threshold))
-                    if armed and len(hits):trigger=first+int(hits[0]);flags|=1;armed=False
+                    if len(hits) and (armed or self.signal_mode=="Shock / transient"):trigger=first+int(hits[0]);flags|=1;armed=False
                 if manual:trigger=first;flags|=1
                 i+=1;self.sent=i
                 yield Frame(self.run_id,i-1,first,trigger,self.fs,flags,x)

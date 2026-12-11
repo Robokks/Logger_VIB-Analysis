@@ -81,7 +81,7 @@ class GraphManager(QtCore.QObject):
             for line in z["lines"]:line.hide()
             if z["readout"] is not None:z["readout"].hide()
     def data(self,p,line,x,y,key,name="",spectrum=False,power=False,**kw):
-        z=self.items[p];prior=z["curves"].get(line);dynamic=z["key"].startswith("Grid ") or p in (self.owner.wave,self.owner.spec)
+        z=self.items[p];prior=z["curves"].get(line);dynamic=z.get("dynamic") or z["key"].startswith("Grid ") or p in (self.owner.wave,self.owner.spec)
         base=line.opts.get("pen") if prior is None or dynamic else prior["base_pen"]
         z["curves"][line]={"x":np.asarray(x),"y":np.asarray(y),"key":key,"name":name or key,"spectrum":spectrum,"power":power,"kw":kw,"base_pen":base}
         self.draw(p,line,z["curves"][line])
