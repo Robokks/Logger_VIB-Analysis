@@ -89,7 +89,7 @@ class Dashboard(QtWidgets.QMainWindow):
     PAGES=["Live monitor","Random / FRF","Swept sine","Transient / SRS","Acquisition setup","Channel setup","Diagnostics"]
     COLORS=["#1476b8","#da7937","#16937c","#9b60b4"]
     def __init__(self,dll=None):
-        super().__init__();self.dll=dll;self.worker=None;self.frame=None;self.fault=False;self.channels=0;self.displayed=None;self.sine_history=[];self.last_sine=None;self.dark=False;self.plots=[];self.empty_items={};self.selection_busy=False;self.page_number=0;self.grid_plots=[];self.extra_curves={};self.cursor_manual=False;self.psd_manual=False;self.graphs=GraphManager(self);self.saved_selection=None
+        super().__init__();self.dll=dll;self.worker=None;self.frame=None;self.fault=False;self.channels=0;self.displayed=None;self.sine_history=[];self.last_sine=None;self.dark=False;self.redraw=False;self.plots=[];self.empty_items={};self.selection_busy=False;self.page_number=0;self.grid_plots=[];self.extra_curves={};self.cursor_manual=False;self.psd_manual=False;self.graphs=GraphManager(self);self.saved_selection=None
         self.configure_font();self.setWindowTitle("Vibration DAS | Acquisition workstation");self.resize(1480,900);self.setMinimumSize(960,650)
         root=QtWidgets.QWidget(objectName="root");self.setCentralWidget(root);outer=QtWidgets.QVBoxLayout(root);outer.setContentsMargins(0,0,0,0);outer.setSpacing(0)
         header=QtWidgets.QFrame(objectName="header");h=QtWidgets.QHBoxLayout(header);h.setContentsMargins(16,9,16,9);h.setSpacing(10)
@@ -197,7 +197,7 @@ class Dashboard(QtWidgets.QMainWindow):
         return l
     def plot(self,title,y,x,color):
         p=pg.PlotWidget(background="w",axisItems={"bottom":FormattedAxis(orientation="bottom"),"left":FormattedAxis(orientation="left")});p.setTitle(title,color="#182b40",size="11pt");p.setLabel("left",y);p.setLabel("bottom",x);p.showGrid(x=True,y=True,alpha=.16)
-        self.plots.append(p);self.style_plot(p);self.graphs.register(p,title or 'grid');return p,p.plot(pen=pg.mkPen(color,width=1.3))
+        self.plots.append(p);self.style_plot(p);self.graphs.register(p,title or 'grid');return p,p.plot(pen=pg.mkPen(color,width=1))
     def empty_plot(self,p,message):
         item=pg.TextItem(message,color="#64748b",anchor=(.5,.5));item.setFont(QtGui.QFont("Segoe UI",10));p.addItem(item,ignoreBounds=True)
         def position(*args):
@@ -322,7 +322,7 @@ class Dashboard(QtWidgets.QMainWindow):
                 else:
                     if i not in self.extra_curves:self.extra_curves[i]=(self.wave.plot(),self.spec.plot())
                     p,q=self.extra_curves[i]
-                pen=pg.mkPen(self.color(i),width=1.15);p.setPen(pen);q.setPen(pen)
+                pen=pg.mkPen(self.color(i),width=1);p.setPen(pen);q.setPen(pen)
                 # Peak-preserving display reduction only. Cursor and CSV retain full-resolution spectrum.
                 tx,y=self.reduce_display(t,f.data[i]);self.graphs.data(self.wave,p,tx,y,f'CH{i+1:03d}',self.names[i])
                 if a is not None:self.graphs.data(self.spec,q,hz,a[i],f'CH{i+1:03d}',self.names[i],spectrum=True)
@@ -336,7 +336,7 @@ class Dashboard(QtWidgets.QMainWindow):
             for k,(p,line) in enumerate(self.grid_plots):
                 if k>=len(chunk):p.setTitle("No selected channel");line.setData([],[]);self.graphs.forget(p,line);continue
                 i=chunk[k];self.graphs.set_key(p,f"Grid {self.grid_domain.currentText()} {k+1:02d}");p.setTitle(f"CH{i+1:03d} · {self.names[i]}" if self.names[i]!=f"CH{i+1:03d}" else f"CH{i+1:03d}",color="#b8cbe0" if self.dark else "#42566e",size="10pt")
-                line.setPen(pg.mkPen(self.color(i),width=1.2));p.setLabel("bottom","Frequency (Hz)" if fft else "Time (ms)");p.setLabel("left","dB re 1 unit" if fft and self.db.isChecked() else self.units[i]);self.graphs.base_labels(p);self.graphs.items[p]["base_title"]=p.plotItem.titleLabel.text
+                line.setPen(pg.mkPen(self.color(i),width=1));p.setLabel("bottom","Frequency (Hz)" if fft else "Time (ms)");p.setLabel("left","dB re 1 unit" if fft and self.db.isChecked() else self.units[i]);self.graphs.base_labels(p);self.graphs.items[p]["base_title"]=p.plotItem.titleLabel.text
                 if fft:
                     self.set_spectrum_range(p,hz)
                     if a is not None:self.graphs.data(p,line,hz,a[i],f"CH{i+1:03d}",self.names[i],spectrum=True)
@@ -403,11 +403,12 @@ class Dashboard(QtWidgets.QMainWindow):
         x=10**self.psd_cursor.value() if log else self.psd_cursor.value();k=int(np.argmin(np.abs(hz-x)));self.psd_readout.setText(f"CH{c+1:03d}  •  {hz[k]:,.2f} Hz  |  {v[k]:.5g} {self.units[c]}²/Hz")
     def make_sine(self):
         l=self.page();self.sine_note=QtWidgets.QLabel("Select Swept sine before connecting. A clean reference is required; the current simulator generates fixed tones.");self.sine_note.setWordWrap(True);l.addWidget(self.sine_note)
-        self.sine_channel=QtWidgets.QComboBox();self.sine_channel.addItem("CH001");l.addWidget(self.sine_channel)
+        self.sine_channel=QtWidgets.QComboBox();self.sine_channel.addItem("CH001");l.addWidget(self.sine_channel);self.sine_channel.currentIndexChanged.connect(self.request_redraw)
         self.sine_plot,self.sine_line=self.plot("Fundamental peak amplitude vs tracked frequency","Amplitude","Frequency (Hz)",self.COLORS[0]);self.sine_phase,self.sine_phase_line=self.plot("Relative phase","Degrees","Frequency (Hz)",self.COLORS[1])
         l.addWidget(self.sine_plot,1);l.addWidget(self.sine_phase,1);self.sine_values=QtWidgets.QLabel("No valid tracking result");l.addWidget(self.sine_values)
         b=QtWidgets.QPushButton("Save tracked response CSV");b.clicked.connect(self.save_sine);l.addWidget(b)
         self.empty_plot(self.sine_plot,'Select Swept sine and connect');self.empty_plot(self.sine_phase,'Waiting for valid reference')
+    def request_redraw(self,*args):self.redraw=True
     def save_sine(self):
         if not self.sine_history:self.note.setText("No valid tracked response");return
         path,_=QtWidgets.QFileDialog.getSaveFileName(self,"Tracked response","sine.csv","CSV (*.csv)")
@@ -421,8 +422,8 @@ class Dashboard(QtWidgets.QMainWindow):
             except OSError as e:self.note.setText(str(e))
     def make_shock(self):
         l=self.page();self.shock_note=QtWidgets.QLabel("Select Transient / SRS before connecting. Captures one configured channel from the simulator trigger onward. Pre-trigger recording is not implemented.");self.shock_note.setWordWrap(True);l.addWidget(self.shock_note)
-        self.event_wave,self.event_wave_line=self.plot("Triggered event waveform","Acceleration","Time after trigger (s)",self.COLORS[0]);self.srs,self.srs_line=self.plot("Shock response spectrum — absolute acceleration","Amplitude","Natural frequency (Hz)",self.COLORS[2])
-        self.srs_residual=self.srs.plot(pen=pg.mkPen(self.COLORS[1],width=1.3));self.srs_last=None;self.srs_band_curves=[];self.srs.addLegend();self.srs.plotItem.legend.addItem(self.srs_line,"Primary maximax");self.srs.plotItem.legend.addItem(self.srs_residual,"Residual maximax");self.graphs.items[self.srs]["base_legend"]=True
+        self.event_wave,self.event_wave_line=self.plot("Triggered event waveform","Acceleration","Time after trigger (s)",self.COLORS[0]);self.event_wave_line.setDownsampling(auto=True,method="peak");self.srs,self.srs_line=self.plot("Shock response spectrum — absolute acceleration","Amplitude","Natural frequency (Hz)",self.COLORS[2])
+        self.srs_residual=self.srs.plot(pen=pg.mkPen(self.COLORS[1],width=1));self.srs_last=None;self.srs_band_curves=[];self.srs.addLegend();self.srs.plotItem.legend.addItem(self.srs_line,"Primary maximax");self.srs.plotItem.legend.addItem(self.srs_residual,"Residual maximax");self.graphs.items[self.srs]["base_legend"]=True
         self.srs.setLogMode(x=True,y=False);l.addWidget(self.event_wave,1);l.addWidget(self.srs,1);self.shock_values=QtWidgets.QLabel("Awaiting trigger");l.addWidget(self.shock_values)
         controls=QtWidgets.QHBoxLayout();self.srs_component=QtWidgets.QComboBox();self.srs_component.addItems(["Primary + residual maximax","primary_positive","primary_negative","primary_maximax","residual_positive","residual_negative","residual_maximax","positive","negative","maximax"]);controls.addWidget(self.srs_component,1);self.srs_component.currentTextChanged.connect(self.render_srs);b=QtWidgets.QPushButton("Reference / tolerance CSV");b.clicked.connect(self.load_srs_band);controls.addWidget(b);l.addLayout(controls)
         self.empty_plot(self.event_wave,'Select Transient / SRS and trigger');self.empty_plot(self.srs,'Waiting for triggered event')
@@ -642,8 +643,9 @@ class Dashboard(QtWidgets.QMainWindow):
             if r.get("sine") is not None:
                 info,rows=r["sine"]
                 if self.last_sine!=info.next_sample:self.sine_history.append((info.frequency_hz,rows));self.sine_history=self.sine_history[-2000:];self.last_sine=info.next_sample
-        if self.freeze.isChecked():return
-        self.displayed=self.frame;self.export_btn.setEnabled(r["amplitude"] is not None);self.export_action.setEnabled(self.export_btn.isEnabled())
+        # Rendering is expensive: redraw only for a new frame (or an explicit request).
+        if self.freeze.isChecked() or (self.displayed is self.frame and not self.redraw):return
+        self.redraw=False;self.displayed=self.frame;self.export_btn.setEnabled(r["amplitude"] is not None);self.export_action.setEnabled(self.export_btn.isEnabled())
         if self.table.rowCount()!=f.data.shape[0]:return
         self.render_live();self.render_random()
         if r.get("sine") is not None:
@@ -655,11 +657,10 @@ class Dashboard(QtWidgets.QMainWindow):
         if r.get("shock") is not None:
             self.empty_items[self.event_wave].hide();self.empty_items[self.srs].hide()
             i,hz,bins,raw=r["shock"];self.srs_last=(f,i,hz,bins,raw);self.render_srs()
-        if value is not None:
-            self.selection_busy=True
-            for i,s in enumerate(r["stats"]):
-                for j,k in enumerate(("rms","minimum","maximum","peak"),1):self.table.item(i,j).setText(f"{s[k]:.5g}")
-            self.selection_busy=False
+        self.selection_busy=True
+        for i,s in enumerate(r["stats"]):
+            for j,k in enumerate(("rms","minimum","maximum","peak"),1):self.table.item(i,j).setText(f"{s[k]:.5g}")
+        self.selection_busy=False
         self.graphs.refresh_all()
     def export(self):
         if self.displayed is None:return

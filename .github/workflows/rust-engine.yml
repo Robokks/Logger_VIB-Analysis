@@ -34,6 +34,8 @@ jobs:
         if: ${{ !cancelled() && steps.syntax.outcome == 'success' }}
       - run: python tests/test_math_dll.py
         if: ${{ !cancelled() && steps.syntax.outcome == 'success' }}
+      - run: python tests/test_peak_hold_dll.py
+        if: ${{ !cancelled() && steps.syntax.outcome == 'success' }}
       - run: python tests/test_display_dll.py
         if: ${{ !cancelled() && steps.syntax.outcome == 'success' }}
       - run: python tests/test_network_dll.py

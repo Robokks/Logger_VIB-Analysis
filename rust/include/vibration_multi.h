@@ -14,6 +14,7 @@ MultiEngine *ve_multi_create(uint32_t channels,double fs,uint32_t fft_len,uint32
   uint32_t max_block,uint32_t depth,uint32_t window,uint32_t averages,uint32_t mode);
 int32_t ve_multi_submit(const MultiEngine *,uint64_t first,uint32_t samples,const float *,size_t len);
 /* amp/psd shape [channels][fft_len/2+1]; frequency[k]=k*fs/fft_len. */
+int32_t ve_multi_info(const MultiEngine *,VeMultiInfo *);
 int32_t ve_multi_read(const MultiEngine *,VeMultiInfo *,VeStatistics *,size_t stats_cap,double *amp,double *psd,size_t cap);
 void ve_multi_destroy(MultiEngine *);
 

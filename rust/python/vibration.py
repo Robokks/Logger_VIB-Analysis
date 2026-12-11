@@ -53,12 +53,14 @@ class MultiEngine(Handle):
         hop=self.n if hop is None else integer(hop,1,self.n,"hop")
         depth=integer(depth,1,64,"depth");window=integer(window,0,4,"window")
         averages=integer(averages,1,1000,"averages");mode=integer(mode,0,2,"mode")
+        if mode==2:averages=max(averages,2) # native target 1 would just return the latest window
         self.reference=None if reference is None else integer(reference,0,self.channels-1,"reference")
         args=[U32,D,U32,U32,U32,U32,U32,U32,U32]
         values=[self.channels,self.fs,self.n,hop,self.max_block,depth,window,averages,mode]
         self._submit=bind(lib,"ve_multi_submit",C.c_int32,[P,U64,U32,FP,SZ])
         self._read=bind(lib,"ve_multi_read",C.c_int32,[P,C.POINTER(MultiInfo),C.POINTER(Stats),SZ,DP,DP,SZ])
         self._destroy=bind(lib,"ve_multi_destroy",None,[P])
+        self._info=bind(lib,"ve_multi_info",C.c_int32,[P,C.POINTER(MultiInfo)])
         self._cross=bind(lib,"ve_cross_read",C.c_int32,[P,C.POINTER(MultiInfo),C.POINTER(CrossBin),SZ,DP,DP,SZ]) if self.reference is not None else None
         if self.reference is not None:
             create=bind(lib,"ve_cross_create",P,args+[U32]);values.append(self.reference)
@@ -94,9 +96,12 @@ class MultiEngine(Handle):
             return {"info":i,"bins":np.ctypeslib.as_array(b).copy().reshape(self.channels,-1),"auto_correlation":a,"cross_correlation":c}
     def wait(self,blocks,timeout=5.):
         deadline=time.monotonic()+timeout
+        i=MultiInfo()
         while time.monotonic()<deadline:
-            r=self.snapshot()
-            if r is not None and r["info"].stream.processed_blocks>=blocks:return r
+            with self._lock:check(self._info(self._require(),C.byref(i)),"status")
+            if i.stream.processed_blocks>=blocks:
+                r=self.snapshot()
+                if r is not None:return r
             time.sleep(.002)
         raise TimeoutError("DSP result deadline")
 class Simulator(Handle):

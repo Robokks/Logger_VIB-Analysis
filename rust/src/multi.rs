@@ -175,6 +175,16 @@ pub unsafe extern "C" fn ve_multi_submit(h:*const MultiEngine,first:u64,samples:
     let b=Block{first,samples:n,data:std::slice::from_raw_parts(data,len).to_vec()};
     match e.tx.as_ref().unwrap().try_send(b){Ok(())=>OK,Err(TrySendError::Full(_))=>FULL,Err(TrySendError::Disconnected(_))=>CLOSED}
 }
+/// Progress only, without copying result arrays.
+/// # Safety
+/// Live handle and writable info pointer.
+#[no_mangle]
+pub unsafe extern "C" fn ve_multi_info(h:*const MultiEngine,info:*mut MultiInfo)->i32 {
+    let Some(e)=h.as_ref() else{return INVALID;};
+    if info.is_null(){return INVALID;}
+    let Ok(s)=e.latest.lock()else{return INTERNAL;};
+    info.write(s.info);OK
+}
 /// # Safety
 /// All output pointers are valid, aligned and nonoverlapping; caps count elements.
 #[no_mangle]
