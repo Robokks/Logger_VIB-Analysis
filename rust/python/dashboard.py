@@ -126,7 +126,7 @@ class Dashboard(QtWidgets.QMainWindow):
     PAGES=["Live monitor","Random / FRF","Swept sine","Transient / SRS","Acquisition setup","Channel setup","Diagnostics"]
     COLORS=["#1476b8","#da7937","#16937c","#9b60b4"]
     def __init__(self,dll=None):
-        super().__init__();self.dll=dll;self.worker=None;self.frame=None;self.fault=False;self.channels=0;self.displayed=None;self.sine_history=[];self.last_sine=None;self.dark=False;self.redraw=False;self.plots=[];self.empty_items={};self.selection_busy=False;self.pools={};self.legends={};self.channel_lists=[];self.list_busy=False;self.grid_order=[];self.srs_extra=None;self.page_number=0;self.grid_plots=[];self.extra_curves={};self.cursor_manual=False;self.psd_manual=False;self.graphs=GraphManager(self);self.saved_selection=None
+        super().__init__();self.dll=dll;self.worker=None;self.frame=None;self.fault=False;self.channels=0;self.displayed=None;self.sine_history=[];self.last_sine=None;self.dark=False;self.redraw=False;self.plots=[];self.empty_items={};self.selection_busy=False;self.pools={};self.legends={};self.channel_lists=[];self.enlarge_buttons={};self.list_busy=False;self.grid_order=[];self.srs_extra=None;self.page_number=0;self.grid_plots=[];self.extra_curves={};self.cursor_manual=False;self.psd_manual=False;self.graphs=GraphManager(self);self.saved_selection=None
         self.configure_font();self.setWindowTitle("Vibration DAS | Acquisition workstation");self.resize(1480,900);self.setMinimumSize(960,650)
         root=QtWidgets.QWidget(objectName="root");self.setCentralWidget(root);outer=QtWidgets.QVBoxLayout(root);outer.setContentsMargins(0,0,0,0);outer.setSpacing(0)
         header=QtWidgets.QFrame(objectName="header");h=QtWidgets.QHBoxLayout(header);h.setContentsMargins(16,9,16,9);h.setSpacing(10)
@@ -237,6 +237,8 @@ class Dashboard(QtWidgets.QMainWindow):
     def plot(self,title,y,x,color):
         p=pg.PlotWidget(background="w",axisItems={"bottom":FormattedAxis(orientation="bottom"),"left":FormattedAxis(orientation="left")});p.setTitle(title,color="#182b40",size="11pt");p.setLabel("left",y);p.setLabel("bottom",x);p.showGrid(x=True,y=True,alpha=.16)
         p.setAcceptDrops(True);p.viewport().setAcceptDrops(True);p.viewport().installEventFilter(self)
+        big=QtWidgets.QToolButton(p);big.setText("Enlarge");big.setToolTip("Open this graph in a large window");big.setCursor(QtCore.Qt.CursorShape.PointingHandCursor);big.setStyleSheet("background:#1769d2;color:white;border:0;border-radius:4px;padding:3px 8px;font-weight:600");big.hide()
+        big.clicked.connect(lambda checked=False,p=p:self.enlarge(p));self.enlarge_buttons[p]=big;p.installEventFilter(self)
         self.plots.append(p);self.style_plot(p);self.graphs.register(p,title or 'grid');return p,p.plot(pen=pg.mkPen(color,width=1))
     def empty_plot(self,p,message):
         item=pg.TextItem(message,color="#64748b",anchor=(.5,.5));item.setFont(QtGui.QFont("Segoe UI",10));p.addItem(item,ignoreBounds=True)
@@ -284,7 +286,8 @@ class Dashboard(QtWidgets.QMainWindow):
     def plot_ids(self,focus,page):
         n=self.table.rowCount()
         if not 0<=focus<n:return []
-        if self.nav.currentIndex()!=page:return [focus]
+        pages={1:("psd","frf","coherence"),2:("sine_plot","sine_phase"),3:("event_wave","srs")}[page]
+        if self.nav.currentIndex()!=page and not any(w.source is getattr(self,k,None) for w in self.enlarged() for k in pages):return [focus]
         return [focus]+[i for i in self.selected() if i!=focus][:15]
     def set_legend(self,p,entries):
         legend=p.plotItem.legend;sig=tuple((id(line),name) for line,name in entries) if len(entries)>1 else ()
@@ -334,8 +337,24 @@ class Dashboard(QtWidgets.QMainWindow):
                 if cell is None:continue
                 x=items.item(i);x.setFlags(x.flags()|QtCore.Qt.ItemFlag.ItemIsUserCheckable);x.setText(cell.text());x.setForeground(self.color(i));x.setCheckState(QtCore.Qt.CheckState.Checked if i in ticked else QtCore.Qt.CheckState.Unchecked)
         self.list_busy=False
+    def enlarged(self):
+        from enlarged_graph import EnlargedGraph
+        return self.findChildren(EnlargedGraph)
+    def enlarge(self,plot):
+        from enlarged_graph import EnlargedGraph
+        open_now=self.enlarged()
+        for window in open_now:
+            if window.source is plot:window.showNormal();window.raise_();window.activateWindow();return window
+        window=EnlargedGraph(self,plot);area=self.screen().availableGeometry()
+        w,h=int(area.width()*.6),int(area.height()*.6);step=36*(len(open_now)%8)
+        window.resize(w,h);window.move(area.x()+(area.width()-w)//4+step,area.y()+(area.height()-h)//4+step);window.show()
+        return window
     def eventFilter(self,obj,e):
         kind=e.type()
+        big=getattr(self,"enlarge_buttons",{}).get(obj)
+        if big is not None:
+            if kind==QtCore.QEvent.Type.Enter:big.adjustSize();big.move(obj.width()-big.width()-8,6);big.show();big.raise_()
+            elif kind==QtCore.QEvent.Type.Leave:big.hide()
         if kind in (QtCore.QEvent.Type.DragEnter,QtCore.QEvent.Type.DragMove,QtCore.QEvent.Type.Drop) and e.mimeData().hasFormat(CHANNEL_MIME):
             e.setDropAction(QtCore.Qt.DropAction.CopyAction);e.accept()
             if kind==QtCore.QEvent.Type.Drop:
@@ -399,7 +418,7 @@ class Dashboard(QtWidgets.QMainWindow):
     def rebuild_grid(self,n):
         if len(self.grid_plots)==n:return
         for p,line in self.grid_plots:
-            self.grid_layout.removeWidget(p);self.plots.remove(p);self.graphs.unregister(p);p.deleteLater()
+            self.grid_layout.removeWidget(p);self.enlarge_buttons.pop(p,None);self.plots.remove(p);self.graphs.unregister(p);p.deleteLater()
         # QGridLayout retains row/column properties after widgets are removed.
         for col in range(self.grid_layout.columnCount()):
             self.grid_layout.setColumnStretch(col,0);self.grid_layout.setColumnMinimumWidth(col,0)

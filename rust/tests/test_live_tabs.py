@@ -93,4 +93,23 @@ class TestLiveTabs(unittest.TestCase):
             self.drag(win.table,0,win.grid_plots[3][0]);self.assertEqual(win.selected(),[0,6,7]);self.assertTrue(title(2).startswith("CH001"))
             self.drag(win.table,6,win.grid_plots[0][0]);self.assertTrue(title(0).startswith("CH007"));self.assertTrue(title(1).startswith("CH008"))
         self.run_signal("Broadband random",0,check)
+    def test_enlarge_several_graphs(self):
+        def check(win):
+            self.assertTrue(wait(lambda:self.curves(win,win.psd,win.psd_line)))
+            button=win.enlarge_buttons[win.psd];self.assertFalse(button.isVisible())
+            QtWidgets.QApplication.sendEvent(win.psd,QtCore.QEvent(QtCore.QEvent.Type.Enter));self.assertTrue(button.isVisible())
+            button.click();second=win.enlarge(win.coherence);button.click()
+            self.assertEqual(len(win.enlarged()),2,"clicking again must reuse the window")
+            first=next(w for w in win.enlarged() if w.source is win.psd)
+            self.assertTrue(wait(lambda:len(first.curves)==4 and len(second.curves)==4))
+            self.assertEqual(first.shown,["CH001","CH002","CH003","CH004"])
+            old=first.curves[0].yData.copy();self.assertTrue(wait(lambda:not np.array_equal(old,first.curves[0].yData)),"large graph is not live")
+            out=pathlib.Path("ui-screenshots");out.mkdir(exist_ok=True);self.assertTrue(first.grab().save(str(out/"enlarged-psd.png")))
+            # Another tab switches the analysis: the large coherence graph keeps its last curves.
+            win.nav.setCurrentIndex(2);QtTest.QTest.qWait(700);self.assertEqual(len(second.curves),4);self.assertIn("no new data",second.windowTitle())
+            first.close();second.close();QtTest.QTest.qWait(100);self.assertEqual(win.enlarged(),[])
+            win.nav.setCurrentIndex(0);win.layout_mode.setCurrentText("Grid");QtTest.QTest.qWait(200)
+            tile=win.enlarge(win.grid_plots[0][0]);QtTest.QTest.qWait(200);self.assertEqual(len(tile.curves),1)
+            win.grid_size.setCurrentText("1");QtTest.QTest.qWait(500);self.assertEqual(win.enlarged(),[])
+        self.run_signal("Broadband random",1,check)
 if __name__=="__main__":unittest.main(verbosity=2)
