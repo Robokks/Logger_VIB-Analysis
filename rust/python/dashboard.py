@@ -979,11 +979,15 @@ class Dashboard(QtWidgets.QMainWindow):
         self.event_folder=QtWidgets.QLineEdit(str(pathlib.Path.home()/"VibrationCaptures"));browse=QtWidgets.QPushButton("Browse…");row=QtWidgets.QHBoxLayout();row.addWidget(self.event_folder,1);row.addWidget(browse);f.addRow("Recording folder",row)
         browse.clicked.connect(self.browse_event);self.event_storage=QtWidgets.QComboBox();self.event_storage.addItems(["TDMS engineering","Raw voltage"]);f.addRow("Recording format",self.event_storage);self.event_seconds=self.spin(.05,86400,600,2);self.event_mode=QtWidgets.QComboBox();self.event_mode.addItems(["Manual","Positive","Negative","Transient"]);self.event_channel=self.spin(1,160,1);self.event_threshold=self.spin(-1000000,1000000,5,3)
         for k,v in [("Recording duration (s)",self.event_seconds),("Trigger mode",self.event_mode),("Trigger channel",self.event_channel),("Threshold (engineering units)",self.event_threshold)]:f.addRow(k,v)
+        self.stats_on=QtWidgets.QCheckBox("Statistics log: RMS, min, max, peak with time");self.stats_on.setChecked(True)
+        self.stats_on.setToolTip("Writes <name>_stats.csv (statistics.csv without a name) next to the recording: one row per channel and interval with timestamp and elapsed seconds, in the channel unit.")
+        self.stats_interval=self.spin(.1,3600,1,2);self.stats_interval.setSuffix(" s");self.stats_interval.setToolTip("Length of each statistics interval; the values cover all samples in the interval")
+        self.stats_on.toggled.connect(self.stats_interval.setEnabled);f.addRow(self.stats_on);f.addRow("Statistics interval",self.stats_interval)
         hint=QtWidgets.QLabel("Connect for preview of all source channels. Enable recording channels in Channel setup. Arm, then F6 or mouse for manual; threshold modes wait for a crossing. TDMS engineering data or raw voltage is streamed to disk with channel setup; allow sufficient free space.");hint.setWordWrap(True);f.addRow(hint)
         row=QtWidgets.QHBoxLayout();self.verify_btn=QtWidgets.QPushButton("Verify all channels");self.arm_btn=QtWidgets.QPushButton("Arm recording");self.fire_btn=QtWidgets.QPushButton("Trigger (F6)");self.cancel_btn=QtWidgets.QPushButton("Stop recording")
         for b in (self.verify_btn,self.arm_btn,self.fire_btn,self.cancel_btn):row.addWidget(b)
         f.addRow(row);self.event_status=QtWidgets.QLabel("PREVIEW");self.event_size=QtWidgets.QLabel("—");f.addRow("Estimated waveform data",self.event_size);self.event_status.setWordWrap(True);f.addRow("Status",self.event_status);l.addWidget(g)
-        self.event_fields=[self.event_folder,browse,self.event_storage,self.event_seconds,self.event_mode,self.event_channel,self.event_threshold]
+        self.event_fields=[self.event_folder,browse,self.event_storage,self.event_seconds,self.event_mode,self.event_channel,self.event_threshold,self.stats_on,self.stats_interval]
         self.verify_btn.clicked.connect(self.verify_all);self.arm_btn.clicked.connect(lambda *_:self.arm_event());self.fire_btn.clicked.connect(self.fire_event);self.cancel_btn.clicked.connect(self.cancel_event)
     def browse_event(self):
         p=QtWidgets.QFileDialog.getExistingDirectory(self,"Event folder",self.event_folder.text())
@@ -997,7 +1001,7 @@ class Dashboard(QtWidgets.QMainWindow):
             rows=self.channel_rows();ch=self.event_channel.value()-1
             if ch>=self.frame[0].data.shape[0] or rows[ch][6]!="1":raise ValueError("Trigger channel must be available and enabled")
             if not self.event_folder.text().strip():raise ValueError("Select an event folder")
-            self.worker.capture_command("arm",dict(rows=rows,folder=self.event_folder.text(),seconds=seconds if seconds is not None else self.event_seconds.value(),mode=self.event_mode.currentText(),channel=ch,threshold=self.event_threshold.value(),storage=self.event_storage.currentText(),name=name))
+            self.worker.capture_command("arm",dict(rows=rows,folder=self.event_folder.text(),seconds=seconds if seconds is not None else self.event_seconds.value(),mode=self.event_mode.currentText(),channel=ch,threshold=self.event_threshold.value(),storage=self.event_storage.currentText(),name=name,stats_interval=self.stats_interval.value() if self.stats_on.isChecked() else 0))
             self.arm_btn.setEnabled(False)
         except (ValueError,queue.Full) as exc:self.note.setText(str(exc))
     def start_datalog(self):
@@ -1044,6 +1048,7 @@ class Dashboard(QtWidgets.QMainWindow):
         self.log_state.setText(f"● LOGGING  {n/max(self.frame[0].fs,1) if self.frame is not None else 0:,.1f} s" if state=="CAPTURING" else ("● Starting…" if active else ("● "+(path or "Datalog failed")[:60] if state=="FAULT" else "")))
         self.verify_btn.setEnabled(connected);self.arm_btn.setEnabled(connected and not active);self.fire_btn.setEnabled(connected and state=="ARMED" and self.event_mode.currentText()=="Manual");self.cancel_btn.setEnabled(connected and active)
         for field in self.event_fields:field.setEnabled(not active)
+        self.stats_interval.setEnabled(not active and self.stats_on.isChecked())
         if hasattr(self,"menus"):
             for key,b in (("verify",self.verify_btn),("arm_event",self.arm_btn),("fire_event",self.fire_btn),("cancel_event",self.cancel_btn)):self.menus.actions[key].setEnabled(b.isEnabled())
     def mode_changed(self,mode):

@@ -68,10 +68,49 @@ def safe_name(text):
         raise ValueError('Invalid file name. Use up to 80 characters; no  < > : " / \\ | ? *  no trailing dot or space, and not a reserved Windows name.')
     return text
 
+class StatsLog:
+    """RMS, min, max and peak of every recorded channel per interval, with timestamp and elapsed seconds.
+
+    Values are in the channel's engineering unit (the same data that is recorded). The timestamp is the end of the
+    interval on the workstation clock (capture start + elapsed sample time), not a hardware timestamp. The last
+    partial interval is written when the recording ends.
+    """
+    HEADER=["timestamp_local","timestamp_utc","elapsed_s","channel","name","unit","rms","min","max","peak","samples"]
+    def __init__(self,path,labels,names,units,fs,interval,start_utc):
+        self.labels,self.names,self.units,self.fs=labels,names,units,float(fs)
+        self.span=max(1,round(self.fs*interval));self.start=start_utc;self.total=0;self.closed=False
+        self.file=pathlib.Path(path).open("x",encoding="utf-8",newline="");self.writer=csv.writer(self.file);self.writer.writerow(self.HEADER);self.file.flush()
+        self.reset()
+    def reset(self):
+        n=len(self.labels);self.sumsq=np.zeros(n);self.low=np.full(n,np.inf);self.high=np.full(n,-np.inf);self.count=0
+    def add(self,x):
+        pos=0
+        while pos<x.shape[1]:
+            take=min(self.span-self.count,x.shape[1]-pos);seg=np.asarray(x[:,pos:pos+take],dtype=np.float64)
+            self.sumsq+=np.einsum("ij,ij->i",seg,seg);self.low=np.minimum(self.low,seg.min(axis=1));self.high=np.maximum(self.high,seg.max(axis=1))
+            self.count+=take;pos+=take
+            if self.count>=self.span:self.emit()
+    def emit(self):
+        if self.count==0:return
+        self.total+=self.count;elapsed=self.total/self.fs;stamp=self.start+datetime.timedelta(seconds=elapsed)
+        local=stamp.astimezone().isoformat(timespec="milliseconds");utc=stamp.isoformat(timespec="milliseconds")
+        rms=np.sqrt(self.sumsq/self.count);peak=np.maximum(np.abs(self.low),np.abs(self.high))
+        for k,label in enumerate(self.labels):
+            self.writer.writerow([local,utc,f"{elapsed:.3f}",label,self.names[k],self.units[k],f"{rms[k]:.9g}",f"{self.low[k]:.9g}",f"{self.high[k]:.9g}",f"{peak[k]:.9g}",self.count])
+        self.file.flush();self.reset()
+    def sync(self):
+        if not self.closed:os.fsync(self.file.fileno())
+    def close(self):
+        if self.closed:return
+        try:self.emit()
+        finally:self.closed=True;self.file.close()
+
 class EventCapture:
     """Continuous raw-voltage recording; memory use bounded by a source block."""
-    def __init__(self,rows,c,fs,folder,seconds,mode,channel,threshold,storage='Raw voltage',durable=False,source='TCP simulator',name=''):
-        self.name=safe_name(name);self.data_name=None
+    def __init__(self,rows,c,fs,folder,seconds,mode,channel,threshold,storage='Raw voltage',durable=False,source='TCP simulator',name='',stats_interval=1.0):
+        self.name=safe_name(name);self.data_name=None;self.stats=None;self.stats_name=None
+        if stats_interval and not (math.isfinite(stats_interval) and .01<=stats_interval<=3600):raise ValueError("Statistics interval must be 0.01 to 3600 s")
+        self.stats_interval=float(stats_interval or 0)
         self.rows=validate(rows);self.ids=[i for i in range(c) if self.rows[i][6]=="1"]
         if channel not in self.ids:raise ValueError("Trigger channel must be available and enabled")
         if not math.isfinite(fs) or not 1<=fs<=1e6 or not .05<=seconds<=86400:raise ValueError("Invalid rate or duration (0.05–86400 s)")
@@ -85,9 +124,12 @@ class EventCapture:
         if shutil.disk_usage(self.folder).free<self.bytes_required+64*1024**2:raise OSError(f"Insufficient disk: need {self.bytes_required/1e9:.3f} GB plus reserve")
         self.trigger=Trigger(mode,threshold);self.state="ARMED";self.first=None;self.run=None;self.path=None;self.file=None;self.reason="";self.last_checkpoint=0.;self.last_sine=None;self.start_datetime_utc=None;self.start_datetime_local=None
     def metadata(self):
-        return {"format":"VIB-tdms-1" if self.tdms is not None or self.storage=="TDMS engineering" else "VIB-raw-1","source":self.source,"start_datetime_utc":self.start_datetime_utc,"start_datetime_local":self.start_datetime_local,"start_time_basis":"workstation capture start (not hardware sample timestamp)","state":self.state,"reason":self.reason,"run":self.run,"first_sample":self.first,"next_sample":None if self.first is None else self.first+(self.committed_count if self.storage=="TDMS engineering" else self.count),"sample_rate_hz":self.fs,"samples_per_channel":self.committed_count if self.storage=="TDMS engineering" else self.count,"target_samples_per_channel":self.target,"channel_ids":[self.rows[i][0] for i in self.ids],"layout":"TDMS channels" if self.storage=="TDMS engineering" else "sample-major","dtype":"<f4","input_unit":"engineering" if self.storage=="TDMS engineering" else "V","committed_bytes":self.committed_bytes,"trigger":{"mode":self.trigger.mode,"channel":self.rows[self.channel][0],"threshold_engineering":self.trigger.threshold},"setup":"channels.csv","data":self.data_name or ("waveform.tdms" if self.storage=="TDMS engineering" else "voltage.f32")}
+        return {"format":"VIB-tdms-1" if self.tdms is not None or self.storage=="TDMS engineering" else "VIB-raw-1","source":self.source,"start_datetime_utc":self.start_datetime_utc,"start_datetime_local":self.start_datetime_local,"start_time_basis":"workstation capture start (not hardware sample timestamp)","state":self.state,"reason":self.reason,"run":self.run,"first_sample":self.first,"next_sample":None if self.first is None else self.first+(self.committed_count if self.storage=="TDMS engineering" else self.count),"sample_rate_hz":self.fs,"samples_per_channel":self.committed_count if self.storage=="TDMS engineering" else self.count,"target_samples_per_channel":self.target,"channel_ids":[self.rows[i][0] for i in self.ids],"layout":"TDMS channels" if self.storage=="TDMS engineering" else "sample-major","dtype":"<f4","input_unit":"engineering" if self.storage=="TDMS engineering" else "V","committed_bytes":self.committed_bytes,"trigger":{"mode":self.trigger.mode,"channel":self.rows[self.channel][0],"threshold_engineering":self.trigger.threshold},"setup":"channels.csv","statistics":None if not self.stats_name else {"file":self.stats_name,"interval_s":self.stats_interval,"unit":"channel engineering unit"},"data":self.data_name or ("waveform.tdms" if self.storage=="TDMS engineering" else "voltage.f32")}
     def checkpoint(self):
         if not self.path:return
+        if self.stats is not None:
+            try:self.stats.sync()
+            except (OSError,ValueError):pass
         tmp=self.path/"event.json.tmp"
         with tmp.open("w",encoding="utf-8") as f:
             json.dump(self.metadata(),f,indent=2,allow_nan=False);f.flush();os.fsync(f.fileno())
@@ -111,6 +153,9 @@ class EventCapture:
         self.data_name=(p.name+(".tdms" if tdms else ".f32")) if self.name else ("waveform.tdms" if tdms else "voltage.f32")
         save(p/"channels.csv",self.rows)
         with (p/"channels.csv").open("r+b") as setup:setup.flush();os.fsync(setup.fileno())
+        if self.stats_interval:
+            self.stats_name=(p.name+"_stats.csv") if self.name else "statistics.csv"
+            self.stats=StatsLog(p/self.stats_name,[self.rows[i][0] for i in self.ids],[self.rows[i][1] for i in self.ids],[self.rows[i][3] for i in self.ids],self.fs,self.stats_interval,now)
         if tdms:
             self.file=(p/self.data_name).open("x+b",buffering=0);self.tdms=TdmsSegments(self.file,self.rows,self.ids,self.fs,self.first,self.run)
             self.flush_data()
@@ -133,6 +178,7 @@ class EventCapture:
                     written=self.file.write(view)
                     if not written:raise OSError("Short recording write")
                     view=view[written:]
+            if self.stats is not None:self.stats.add(engineering[self.ids,start:start+n])
             self.count+=n
         if self.count==self.target:self.finish("COMPLETE")
         elif self.durable or self.tdms is not None or time.monotonic()-self.last_checkpoint>=5.:
@@ -153,6 +199,9 @@ class EventCapture:
     def finish(self,state,reason=""):
         if self.state in ("COMPLETE","INCOMPLETE","CANCELLED","FAULT"):return
         try:
+            if self.stats is not None:
+                try:self.stats.close()
+                except OSError:pass   # a statistics problem must never stop the waveform recording from closing cleanly
             if self.file:
                 try:
                     if self.tdms is not None:self.tdms.close()
