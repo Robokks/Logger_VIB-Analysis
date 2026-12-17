@@ -136,7 +136,7 @@ class OfflineReview(RunReview):
                 for name,x,y,unit in p:
                     label=r.path.name+" "+name;self.processed.append((label,x,y,unit));self.add_plot(label,[(name,x,np.abs(y) if np.iscomplexobj(y) else y)])
                     if name=="FRF H1":self.add_plot(label+" Nyquist",[("H1",y.real,y.imag)])
-            self.rms_readout.setText(" | ".join(band_results));self.rms_readout.setToolTip("\n".join(band_results));self.refresh_series();self.pick.setCurrentText(title);self.info.setText("Random results ready. RMS/min/max use all complete windows, independently of DLL averaging.")
+            self.rms_readout.setText(" | ".join(band_results));self.rms_readout.setToolTip("\n".join(band_results));self.refresh_series();self.pick.setCurrentText(title);self.info.setText("Random results ready.")
         except Exception as e:self.fail(e)
     def waterfall(self):
         try:
@@ -146,7 +146,7 @@ class OfflineReview(RunReview):
                 start,n=self.selected_range(r);_,y=r.extract_range(self.channel.currentText(),start,n)
                 z,fs=prepare_wave(y[None,:],r.fs,self.target.value(),self.lp.value())
                 t,h,a=waterfall_data(z[0],fs,2*int(self.lines.value()),self.overlap.value(),self.random_window.currentIndex(),start/r.fs);self.add_waterfall(r.path.name+" Recorded waterfall (dB re 1 unit²/bin)",t,h,a)
-            self.info.setText("Recorded waterfall ready; use Print/PDF selected or all. Up to 256 evenly spaced FFT windows.")
+            self.info.setText("Recorded waterfall ready.")
         except Exception as e:self.fail(e)
     def number(self,lo,hi,v):
         n=QtWidgets.QDoubleSpinBox();n.setRange(lo,hi);n.setDecimals(2);n.setValue(v);return n

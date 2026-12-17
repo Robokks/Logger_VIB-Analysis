@@ -37,14 +37,33 @@ def _frozen_setup():
                 break
 
 
+_splash = None
+
+
 def main():
+    """Run the workstation; a start-up error is shown in a dialog (the packaged app has no console)."""
+    try:
+        return _run()
+    except Exception:
+        import traceback
+        from PySide6 import QtWidgets
+        text = traceback.format_exc()
+        if _splash is not None:
+            _splash.close()
+        QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        QtWidgets.QMessageBox.critical(None, "Vibration DAS could not start", text[-1800:])
+        return 1
+
+
+def _run():
+    global _splash
     _frozen_setup()
     from PySide6 import QtWidgets
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
     splash = None
     if "--no-splash" not in sys.argv and not os.environ.get("VIB_NO_SPLASH"):
         import splash as splash_module
-        splash = splash_module.Splash()
+        splash = _splash = splash_module.Splash()
         splash.show()
         splash.step("Starting", 0.06)
 

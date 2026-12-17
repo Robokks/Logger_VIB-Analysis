@@ -73,6 +73,39 @@ class TestMotion(unittest.TestCase):
             win.render_live();self.assertEqual(tuple(round(v,6) for v in win.wave.viewRange()[1]),(-1.0,1.0))
         finally:win.close();server.stop();t.join(5)
 
+    def test_zoom_is_released_by_domain_range_and_auto_button(self):
+        win,server,t=self.dashboard()
+        try:
+            win.layout_mode.setCurrentText("Grid");win.grid_size.setCurrentText("4");win.grid_domain.setCurrentText("Time waveform");win.render_live()
+            tile=win.grid_plots[0][0];f=win.displayed[0]
+            tile.setXRange(5,10,padding=0);tile.getViewBox().sigRangeChangedManually.emit([True,True]);win.render_live()
+            self.assertEqual(tuple(round(v,3) for v in tile.viewRange()[0]),(5.0,10.0))
+            win.grid_domain.setCurrentText("FFT");win.render_live()
+            lo,hi=win.limits(win.displayed[1]["frequency"]);got=tile.viewRange()[0]
+            self.assertAlmostEqual(got[0],lo,places=3);self.assertAlmostEqual(got[1],hi,places=0,msg="a zoom made on the waveform must not stay on the FFT")
+            # the frequency range controls win over an earlier mouse zoom
+            win.layout_mode.setCurrentText("Overlay");win.render_live()
+            win.spec.setXRange(100,200,padding=0);win.spec.getViewBox().sigRangeChangedManually.emit([True,True]);win.render_live()
+            self.assertEqual(tuple(round(v) for v in win.spec.viewRange()[0]),(100,200))
+            win.range_high.setValue(3000);win.range_low.setValue(0);win.range_changed()
+            self.assertAlmostEqual(win.spec.viewRange()[0][1],3000,places=0)
+            # the "A" button in the plot corner returns to the automatic view
+            win.wave.setXRange(5,10,padding=0);win.wave.getViewBox().sigRangeChangedManually.emit([True,True]);self.assertTrue(win.motion.manual(win.wave))
+            win.wave.plotItem.autoBtn.clicked.emit(win.wave.plotItem.autoBtn);self.assertFalse(win.motion.manual(win.wave))
+        finally:win.close();server.stop();t.join(5)
+
+    def test_ticking_a_channel_keeps_the_page(self):
+        from PySide6 import QtCore
+        win,server,t=self.dashboard()
+        try:
+            for i in range(3):win.table.item(i,0).setCheckState(QtCore.Qt.CheckState.Checked)
+            win.layout_mode.setCurrentText("Grid");win.grid_size.setCurrentText("1");win.change_page(1);win.change_page(1);self.assertEqual(win.page_number,2)
+            win.table.item(3,0).setCheckState(QtCore.Qt.CheckState.Checked);self.assertEqual(win.page_number,2,"ticking a channel must not jump back to page 1")
+            win.table.item(0,0).setCheckState(QtCore.Qt.CheckState.Unchecked);self.assertEqual(win.page_number,2)
+            win.grid_size.setCurrentText("4");self.assertEqual(win.page_number,0)
+            self.assertTrue(win.rms_hint.isHidden(),"no permanent hint paragraph under the RMS selector")
+        finally:win.close();server.stop();t.join(5)
+
     def test_hover_readout(self):
         win,server,t=self.dashboard()
         try:

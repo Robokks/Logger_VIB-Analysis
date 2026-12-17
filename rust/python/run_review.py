@@ -9,13 +9,13 @@ class RunReview(PlotReview):
         bar=QtWidgets.QHBoxLayout();self.layout().insertLayout(0,bar)
         self.channel=QtWidgets.QComboBox();self.channel.setEditable(True);self.channel.addItems([f"CH{i+1:03d}" for i in range(160)])
         self.start=QtWidgets.QDoubleSpinBox();self.start.setDecimals(6);self.start.setRange(0,1e12);self.seconds=QtWidgets.QDoubleSpinBox();self.seconds.setDecimals(6);self.seconds.setRange(.000001,1e12);self.seconds.setValue(1)
-        self.entire_run=QtWidgets.QCheckBox("Entire run");self.entire_run.setToolTip("Every recorded sample of each run. Memory limits still apply; use streaming batch report for long selections.");self.entire_run.toggled.connect(lambda on:(self.start.setEnabled(not on),self.seconds.setEnabled(not on)));bar.addWidget(self.entire_run)
+        self.entire_run=QtWidgets.QCheckBox("Entire run");self.entire_run.setToolTip("Use every recorded sample");self.entire_run.toggled.connect(lambda on:(self.start.setEnabled(not on),self.seconds.setEnabled(not on)));bar.addWidget(self.entire_run)
         for label,widget in [("Channel",self.channel),("Start s",self.start),("Length s",self.seconds)]:bar.addWidget(QtWidgets.QLabel(label));bar.addWidget(widget)
         for label,fn in [("Add recorded run",self.add_run),("Add TDMS",self.add_tdms),("Compare",self.compare),("Import UFF",self.uff),("Export data",self.export_data)]:
             b=QtWidgets.QPushButton(label);b.clicked.connect(fn);bar.addWidget(b)
         self.all_channels=QtWidgets.QCheckBox("All captured channels");bar.addWidget(self.all_channels)
         batch=QtWidgets.QPushButton("Recorded batch time + FFT…");batch.clicked.connect(self.recorded_batch);bar.addWidget(batch)
-        self.info=QtWidgets.QLabel("Choose a capture folder; incomplete captures are read-only and flagged.");self.info.setWordWrap(True);self.layout().insertWidget(1,self.info)
+        self.info=QtWidgets.QLabel("Choose a capture folder.");self.info.setWordWrap(True);self.layout().insertWidget(1,self.info)
     def close_runs(self):
         runs,self.runs=self.runs,[]
         for run in runs:run.close()
@@ -81,7 +81,7 @@ class CalibrationDialog(QtWidgets.QDialog):
         self.ch=QtWidgets.QSpinBox();self.ch.setRange(1,160);l.addRow("Channel",self.ch)
         self.volts=QtWidgets.QDoubleSpinBox();self.expected=QtWidgets.QDoubleSpinBox();self.tolerance=QtWidgets.QDoubleSpinBox()
         for label,x in [("Measured voltage (V)",self.volts),("Known engineering reference",self.expected),("Allowed absolute error",self.tolerance)]:x.setDecimals(6);x.setRange(0 if x is self.tolerance else -1e6,1e6);l.addRow(label,x)
-        self.tolerance.setValue(.1);self.note=QtWidgets.QLabel("Disconnect first. Reference values are supplied by operator; no NI calibrator control.");self.note.setWordWrap(True);l.addRow(self.note)
+        self.tolerance.setValue(.1);self.note=QtWidgets.QLabel("Disconnect first.");self.note.setWordWrap(True);l.addRow(self.note)
         b=QtWidgets.QPushButton("Check and disable if failed");l.addRow(b);b.clicked.connect(self.check)
     def check(self):
         if not self.w.config.isEnabled():self.note.setText("Disconnect before calibration.");return

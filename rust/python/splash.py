@@ -116,11 +116,7 @@ class Splash(QtWidgets.QWidget):
         font = QtGui.QFont("Segoe UI", 21, QtGui.QFont.Weight.Bold)
         q.setFont(font)
         q.setPen(QtGui.QColor("white"))
-        q.drawText(QtCore.QRectF(114, 36, w-150, 36), QtCore.Qt.AlignmentFlag.AlignVCenter, self.title)
-        q.setFont(QtGui.QFont("Segoe UI", 9))
-        q.setPen(LIGHT)
-        q.drawText(QtCore.QRectF(115, 70, w-150, 22), QtCore.Qt.AlignmentFlag.AlignVCenter,
-                   "MULTI-CHANNEL VIBRATION ANALYSIS")
+        q.drawText(QtCore.QRectF(114, 38, w-150, 58), QtCore.Qt.AlignmentFlag.AlignVCenter, self.title)
 
         # animated waveform: a few tones that scroll and breathe, fading in from the left
         top, bottom = 118, 232

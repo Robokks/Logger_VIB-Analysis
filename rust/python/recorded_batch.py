@@ -197,7 +197,7 @@ class RecordedBatchDialog(QtWidgets.QDialog):
         for label,val in (("Select all",True),("Select none",False)):
             b=QtWidgets.QPushButton(label);b.clicked.connect(lambda checked=False,v=val:self.select_all(v));row.addWidget(b)
         row.addStretch();self.count=QtWidgets.QLabel("");row.addWidget(self.count)
-        self.note=QtWidgets.QLabel("Uses calibrated recorded data at source rate; no analysis low-pass or resampling. Peak picking uses the maximum amplitude at each frequency across all windows, including the final end-aligned window. The selected final average is a separate trace. Long selections use a min/max time-display envelope.");self.note.setWordWrap(True);l.addWidget(self.note)
+        self.note=QtWidgets.QLabel("Uses the recorded data at the source rate. Peaks are the maximum at each frequency over all windows.");self.note.setWordWrap(True);l.addWidget(self.note)
         row=QtWidgets.QHBoxLayout();l.addLayout(row);self.pdf=QtWidgets.QPushButton("Generate batch PDF…");self.print=QtWidgets.QPushButton("Batch print…");close=QtWidgets.QPushButton("Close")
         for b in (self.pdf,self.print,close):row.addWidget(b)
         self.pdf.clicked.connect(lambda:self.generate(True));self.print.clicked.connect(lambda:self.generate(False));close.clicked.connect(self.reject)

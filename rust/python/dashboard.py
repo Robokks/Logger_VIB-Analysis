@@ -127,7 +127,7 @@ class Dashboard(QtWidgets.QMainWindow):
     COLORS=["#1476b8","#da7937","#16937c","#9b60b4"]
     def __init__(self,dll=None):
         super().__init__();from view_motion import ViewMotion;self.motion=ViewMotion(self);self.win_key=None;self.dll=dll;self.worker=None;self.frame=None;self.fault=False;self.channels=0;self.displayed=None;self.sine_history=[];self.last_sine=None;self.dark=False;self.redraw=False;self.last_render=0.;self.render_period=.2;self.plots=[];self.empty_items={};self.selection_busy=False;self.pools={};self.legends={};self.channel_lists=[];self.enlarge_buttons={};self.list_busy=False;self.grid_order=[];self.srs_extra=None;self.page_number=0;self.grid_plots=[];self.extra_curves={};self.cursor_manual=False;self.psd_manual=False;self.graphs=GraphManager(self);self.saved_selection=None
-        self.configure_font();self.setWindowTitle("Vibration DAS | Acquisition workstation");self.resize(1480,900);self.setMinimumSize(800,560);self.restore_window()
+        self.configure_font();self.setWindowTitle("Vibration DAS");self.resize(1480,900);self.setMinimumSize(800,560);self.restore_window()
         root=QtWidgets.QWidget(objectName="root");self.setCentralWidget(root);outer=QtWidgets.QVBoxLayout(root);outer.setContentsMargins(0,0,0,0);outer.setSpacing(0)
         header=QtWidgets.QFrame(objectName="header");h=QtWidgets.QHBoxLayout(header);h.setContentsMargins(16,9,16,9);h.setSpacing(10)
         mark=QtWidgets.QLabel("VA",objectName="logo");mark.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter);mark.setFixedSize(38,38);h.addWidget(mark)
@@ -135,11 +135,11 @@ class Dashboard(QtWidgets.QMainWindow):
         self.state=QtWidgets.QLabel("DISCONNECTED",objectName="state");h.addWidget(self.state)
         self.theme=QtWidgets.QComboBox();self.theme.addItems(["Light","Dark"]);self.theme.setToolTip("Appearance");h.addWidget(self.theme)
         self.connect_btn=QtWidgets.QPushButton("Connect",objectName="connect");self.disconnect_btn=QtWidgets.QPushButton("Disconnect");self.log_start=QtWidgets.QPushButton("● Start datalog",objectName="logstart");self.log_stop=QtWidgets.QPushButton("■ Stop datalog",objectName="logstop");self.log_state=QtWidgets.QLabel("",objectName="logstate");self.datalog_pending=False
-        self.log_start.setToolTip("Record all enabled channels to TDMS now, using the folder, format and duration in Acquisition setup");self.log_stop.setToolTip("Stop recording and close the TDMS file")
+        self.log_start.setToolTip("Start recording the enabled channels");self.log_stop.setToolTip("Stop recording")
         h.insertWidget(h.indexOf(self.state),self.log_state);h.insertWidget(h.indexOf(self.state),self.log_start);h.insertWidget(h.indexOf(self.state),self.log_stop)
-        self.log_channels=QtWidgets.QPushButton("Channels…",objectName="logchannels");self.log_channels.setToolTip("Enable or disable the channels that the datalog records");h.insertWidget(h.indexOf(self.log_start),self.log_channels)
+        self.log_channels=QtWidgets.QPushButton("Channels…",objectName="logchannels");self.log_channels.setToolTip("Choose the channels to record");h.insertWidget(h.indexOf(self.log_start),self.log_channels)
         self.log_name=QtWidgets.QLineEdit();self.log_name.setObjectName("logname");self.log_name.setPlaceholderText("Datalog file name");self.log_name.setFixedWidth(190);self.log_name.setMaxLength(80);self.log_name.setClearButtonEnabled(True)
-        self.log_name.setToolTip("Name of the recording folder and data file. Leave empty for an automatic capture_date_time name. An existing name gets _2, _3 … and is never overwritten.")
+        self.log_name.setToolTip("Recording name. Empty: capture_date_time. An existing name gets _2, _3 …")
         h.insertWidget(h.indexOf(self.log_start),self.log_name);self.log_name.returnPressed.connect(self.log_start.click)
         self.log_channels.clicked.connect(self.recording_channels);self.log_start.clicked.connect(self.start_datalog);self.log_stop.clicked.connect(self.stop_datalog);h.addWidget(self.connect_btn);h.addWidget(self.disconnect_btn);outer.addWidget(header)
         self.connect_btn.clicked.connect(self.connect_source);self.disconnect_btn.clicked.connect(self.disconnect_source)
@@ -255,7 +255,7 @@ class Dashboard(QtWidgets.QMainWindow):
             if g is not None:self.restoreGeometry(g)
         except Exception:pass
     def resizeEvent(self,event):
-        super().resizeEvent(event);narrow=self.width()<1150
+        super().resizeEvent(event)
         if hasattr(self,"nav"):self.nav.setIconSize(QtCore.QSize(0,0) if self.width()<1000 else QtCore.QSize(16,16))
     def fade_in(self,widget):
         """Short fade when a page opens. The effect is removed afterwards so graphs paint at full speed."""
@@ -302,19 +302,19 @@ class Dashboard(QtWidgets.QMainWindow):
         a=am.addAction("Auto scale");a.triggered.connect(self.autoscale.click);self.autoscale.hide()
         self.export_action=am.addAction("Export FFT CSV…");self.export_action.triggered.connect(self.export_btn.click);self.export_btn.hide();self.export_btn.setParent(self.graph_actions);self.autoscale.setParent(self.graph_actions)
         self.shared_y=QtWidgets.QCheckBox("Shared Y")
-        self.shared_y.setToolTip("Compare grid waveforms in the same units. The range expands to fit peaks. Graph → Auto scale resets it.")
+        self.shared_y.setToolTip("Same Y range on every tile")
         self.shared_y.setChecked(False)
         self.shared_y.toggled.connect(self.render_live)
         self.graph_actions.setMenu(am);bar.addWidget(self.graph_actions)
         bar.addWidget(self.shared_y)
         from acceleration_units import GRAPH_UNITS
         self.graph_units=QtWidgets.QComboBox();self.graph_units.addItems(GRAPH_UNITS)
-        self.graph_units.setToolTip("Display units for the live graphs: g, m/s² or dB level of the spectrum (re 1 m/s² or 1 µm/s²). Waveforms show m/s² in the dB modes. Recordings and CSV keep source units. Raw channels need Raw input set.")
+        self.graph_units.setToolTip("Graph units. dB applies to spectra; waveforms show m/s².")
         self.graph_units.currentIndexChanged.connect(self.graph_units_changed)
         bar.addWidget(QtWidgets.QLabel("Units"));bar.addWidget(self.graph_units)
         import live_filter
         self.filter_spec=live_filter.Spec();self.filter_dialog=None;self._fsos_key=None;self._fsos=None;self._gain_cache={};self._wave_cache={}
-        self.filter_btn=QtWidgets.QPushButton("Filter: Off");self.filter_btn.setToolTip("Low-pass, high-pass, band-pass or band-stop filter for the live graphs (display only)");self.filter_btn.clicked.connect(self.open_filter)
+        self.filter_btn=QtWidgets.QPushButton("Filter: Off");self.filter_btn.setToolTip("Filter the graphs (display only)");self.filter_btn.clicked.connect(self.open_filter)
         bar.addWidget(self.filter_btn)
         sp=QtWidgets.QSplitter();self.live_splitter=sp;sp.setChildrenCollapsible(False);sp.setHandleWidth(7);l.addWidget(sp,1);self.view_stack=QtWidgets.QStackedWidget();self.view_stack.setMinimumWidth(260);sp.addWidget(self.view_stack)
         overlay_page=QtWidgets.QWidget();pl=QtWidgets.QVBoxLayout(overlay_page);pl.setContentsMargins(0,0,0,0);pl.setSpacing(8)
@@ -325,26 +325,26 @@ class Dashboard(QtWidgets.QMainWindow):
         scroll=QtWidgets.QScrollArea(objectName="gridScroll");self.grid_scroll=scroll;scroll.viewport().setObjectName("gridViewport");scroll.setWidgetResizable(True);self.grid_widget=QtWidgets.QWidget(objectName="gridSurface");self.grid_layout=QtWidgets.QGridLayout(self.grid_widget);self.grid_layout.setContentsMargins(0,0,0,0);self.grid_layout.setSpacing(8);scroll.setWidget(self.grid_widget);self.view_stack.addWidget(scroll)
         g=QtWidgets.QGroupBox("Channels / colour legend");gl=QtWidgets.QVBoxLayout(g);self.search=QtWidgets.QLineEdit();self.search.setPlaceholderText("Search channel or name");gl.addWidget(self.search)
         row=QtWidgets.QHBoxLayout();self.all_btn=QtWidgets.QPushButton("Select all");self.none_btn=QtWidgets.QPushButton("None");row.addWidget(self.all_btn);row.addWidget(self.none_btn);self.quick=QtWidgets.QComboBox();self.quick.addItems(["Quick…","First 4","First 8","First 16","Odd","Even"]);self.quick.setToolTip("Show a group of channels on the live graphs");self.quick.activated.connect(self.quick_select);row.addWidget(self.quick);gl.addLayout(row)
-        self.all_btn.setToolTip("Select every channel shown in the list");self.none_btn.setToolTip("Clear every channel shown in the list")
+        self.all_btn.setToolTip("Select the channels shown");self.none_btn.setToolTip("Clear the channels shown")
         show_row=QtWidgets.QHBoxLayout();show_row.addWidget(QtWidgets.QLabel("Show"))
-        self.channel_filter=QtWidgets.QComboBox();self.channel_filter.addItems(self.CHANNEL_FILTERS);self.channel_filter.setToolTip("Filter the channel list. Combines with the search box; Select all and None then act on the channels shown.")
+        self.channel_filter=QtWidgets.QComboBox();self.channel_filter.addItems(self.CHANNEL_FILTERS);self.channel_filter.setToolTip("Select all / None act on the channels shown")
         self.channel_filter.currentIndexChanged.connect(lambda *_:self.filter_channels());show_row.addWidget(self.channel_filter,1);gl.addLayout(show_row)
         from acceleration_units import OUTPUTS
         units_row=QtWidgets.QHBoxLayout()
         self.raw_accel=QtWidgets.QComboBox()
         self.raw_accel.addItems(["Unknown","g","m/s²"])
-        self.raw_accel.setToolTip("Only for channels marked raw. Select the actual transmitter unit. For volts, configure sensitivity and engineering units in Channel setup.")
+        self.raw_accel.setToolTip("Unit of channels marked raw")
         self.rms_output=QtWidgets.QComboBox()
         self.rms_output.addItems(OUTPUTS)
-        self.rms_output.setToolTip("Block RMS only. Min, Max, Peak, plots and recordings keep their source units.")
+        self.rms_output.setToolTip("Unit of the RMS column")
         for title,control in (("Raw input",self.raw_accel),("RMS",self.rms_output)):
             units_row.addWidget(QtWidgets.QLabel(title))
             units_row.addWidget(control,1)
             control.currentIndexChanged.connect(self.update_rms_units)
         self.raw_accel.currentIndexChanged.connect(self.graph_units_changed)
         gl.addLayout(units_row)
-        self.rms_hint=QtWidgets.QLabel("Min, Max and Peak stay in channel units.")
-        self.rms_hint.setWordWrap(True)
+        self.rms_hint=QtWidgets.QLabel("")
+        self.rms_hint.setWordWrap(True);self.rms_hint.hide()
         gl.addWidget(self.rms_hint)
         self.table=self.table_widget(["Channel","RMS","Min","Max","Peak"],ChannelTableSource);drag_source(self.table);self.table.setToolTip("Tick, or drag onto a graph");self.table.setTextElideMode(QtCore.Qt.TextElideMode.ElideNone);self.table.setWordWrap(False);self.table.setHorizontalScrollMode(QtWidgets.QAbstractItemView.ScrollMode.ScrollPerPixel)
         hdr=self.table.horizontalHeader();hdr.setMinimumSectionSize(58);hdr.setSectionResizeMode(0,QtWidgets.QHeaderView.ResizeMode.Interactive);self.table.setColumnWidth(0,142)
@@ -496,7 +496,7 @@ class Dashboard(QtWidgets.QMainWindow):
         rows=self.table.rowCount()
         if not rows:return
         d=QtWidgets.QDialog(self);d.setWindowTitle("Datalog channels");d.resize(380,560);l=QtWidgets.QVBoxLayout(d)
-        l.addWidget(QtWidgets.QLabel("Tick the channels to record to TDMS. Untick to disable them."))
+        l.addWidget(QtWidgets.QLabel("Channels to record:"))
         find=QtWidgets.QLineEdit();find.setPlaceholderText("Search channel or name");l.addWidget(find)
         lst=QtWidgets.QListWidget();l.addWidget(lst)
         for i in range(rows):
@@ -518,8 +518,9 @@ class Dashboard(QtWidgets.QMainWindow):
         self.selection_busy=False;self.selection_changed()
     def selection_changed(self,*args):
         if self.selection_busy:return
-        if args and isinstance(args[0],QtWidgets.QTableWidgetItem) and args[0].column()!=0:return
-        self.page_number=0
+        ticked=bool(args) and isinstance(args[0],QtWidgets.QTableWidgetItem)
+        if ticked and args[0].column()!=0:return
+        if not ticked:self.page_number=0;self.motion.reset()   # layout, grid size, domain or bulk selection changed: start from a fresh view
         if self.worker:self.worker.plot_channels=tuple(self.selected())
         self.update_page_controls();self.render_pages()
     def focus_changed(self,*args):
@@ -532,7 +533,7 @@ class Dashboard(QtWidgets.QMainWindow):
         self.view_stack.setCurrentIndex(int(grid))
         self.sync_lists()
     def change_page(self,delta):
-        self.page_number+=delta;self.update_page_controls();self.render_live()
+        self.page_number+=delta;self.motion.reset();self.update_page_controls();self.render_live()
     def rebuild_grid(self,n):
         if len(self.grid_plots)==n:return
         for p,line in self.grid_plots:
@@ -571,7 +572,7 @@ class Dashboard(QtWidgets.QMainWindow):
         if s is not None:label=s[2]
         elif kind=="time" or not self.db.isChecked():label=self.units[i]+("²/Hz" if kind=="psd" else "")
         else:label="dB re 1 unit²/Hz" if kind=="psd" else "dB re 1 unit"
-        if s is None and self.graph_units.currentIndex():label+=" (not g or m/s²: no conversion)"
+        if s is None and self.graph_units.currentIndex():label+=" (no conversion)"
         return label+(f" · {self.filter_spec.summary()}" if self.filter_applies(i) else "")
     def filter_applies(self,i):
         s=self.filter_spec
@@ -583,7 +584,7 @@ class Dashboard(QtWidgets.QMainWindow):
         if not bad:return ""
         names=", ".join(f"CH{i+1:03d}" for i in bad[:4])+(" …" if len(bad)>4 else "")
         units=sorted({self.units[i] for i in bad if i<len(self.units)})
-        return f"Units not applied to {names}: they are in {'/'.join(units) or '?'}, not g or m/s². Channel setup → Set unit / sensitivity… (then reconnect)."
+        return f"{names}: unit {'/'.join(units) or '?'} is not g or m/s², units not applied. Channel setup → Set unit / sensitivity…"
     # ---- display-only channel filter (see live_filter.py) ----
     def source_rate(self):
         return float(self.frame[0].fs) if self.frame is not None else None
@@ -594,7 +595,7 @@ class Dashboard(QtWidgets.QMainWindow):
     def set_filter(self,spec):
         self.filter_spec=spec;self._fsos_key=None;self._gain_cache.clear();self._wave_cache.clear();self.motion.reset()
         active=spec.kind!="Off";self.filter_btn.setText("Filter: "+spec.summary()+(f" ({len(spec.channels)} ch)" if active and spec.channels else ""))
-        self.filter_btn.setToolTip("Filter for the live graphs (display only). Applies to: "+(spec.scope() if active else "—"))
+        self.filter_btn.setToolTip(("Applies to: "+spec.scope()) if active else "Filter the graphs (display only)")
         font=self.filter_btn.font();font.setBold(active);self.filter_btn.setFont(font)
         if self.filter_dialog is not None and not self.filter_dialog.isHidden():self.filter_dialog.load(spec)
         self.render_live();self.render_random();self.update_cursor();self.update_psd_cursor()
@@ -654,6 +655,7 @@ class Dashboard(QtWidgets.QMainWindow):
             if hasattr(self,"note"):self.note.setText("Frequency maximum must exceed minimum.")
             return
         self.spectrum_strip.setToolTip(f"FFT / PSD: {lo:g}–{hi:g} Hz | {'dB' if self.db.isChecked() else 'Linear amplitude'} | {'Log frequency' if self.logfreq.isChecked() else 'Linear frequency'}")
+        self.motion.reset()   # the frequency range and dB switch must win over an earlier mouse zoom
         self.render_live();self.render_random()
         if self.displayed is None:
             for p in (self.spec,self.psd):
@@ -798,7 +800,7 @@ class Dashboard(QtWidgets.QMainWindow):
         self.empty_items[self.frf].setText(wait)
         self.graphs.refresh_all();self.update_psd_cursor()
     def make_random(self):
-        l=self.side_page();self.random_note=QtWidgets.QLabel("FRF and coherence compare each channel with the reference channel (CH001 unless changed in Acquisition setup). For a test signal, set the simulator to Broadband random.");self.random_note.setWordWrap(True);l.addWidget(self.random_note)
+        l=self.side_page();self.random_note=QtWidgets.QLabel("FRF and coherence use the reference channel set in Acquisition setup.");self.random_note.setWordWrap(True);l.addWidget(self.random_note)
         self.random_channel=QtWidgets.QComboBox();self.random_channel.addItem("CH001");controls=QtWidgets.QHBoxLayout();controls.addWidget(self.random_channel);self.random_product=QtWidgets.QComboBox();self.random_product.addItems(["FRF H1 magnitude","FRF H2 magnitude","CSD magnitude","CSD real","CSD imaginary","FRF phase","Spectrum real","Spectrum imaginary","Auto correlation","Cross correlation","Octave RMS","Integration (block)","Differentiation (block)","Nyquist"]);controls.addWidget(self.random_product,1);self.live_octave=QtWidgets.QComboBox();self.live_octave.addItems(["1","3","6","12","24"]);self.live_octave.setCurrentText("3");controls.addWidget(self.live_octave);l.addLayout(controls);self.random_product.currentTextChanged.connect(self.render_random);self.live_octave.currentTextChanged.connect(self.render_random)
         self.psd,self.psd_line=self.plot("Power spectral density","Amplitude²/Hz","Frequency (Hz)",self.COLORS[0]);self.frf,self.frf_line=self.plot("H1 transfer magnitude","Magnitude","Frequency (Hz)",self.COLORS[2]);self.coherence,self.coherence_line=self.plot("Coherence","0 – 1","Frequency (Hz)",self.COLORS[3])
         l.addWidget(self.psd,1);row=QtWidgets.QHBoxLayout();row.addWidget(self.frf,1);row.addWidget(self.coherence,1);l.addLayout(row,1);self.coherence.setYRange(0,1.05,padding=0)
@@ -821,7 +823,7 @@ class Dashboard(QtWidgets.QMainWindow):
             if len(mask):self.psd_cursor.setValue(np.log10(max(hz[mask[np.argmax(v[mask])]],1e-30)) if log else hz[mask[np.argmax(v[mask])]])
         x=10**self.psd_cursor.value() if log else self.psd_cursor.value();k=int(np.argmin(np.abs(hz-x)));self.psd_readout.setText(f"CH{c+1:03d}  •  {hz[k]:,.2f} Hz  |  "+self.reading(v[k],c,"psd"))
     def make_sine(self):
-        l=self.side_page();self.sine_note=QtWidgets.QLabel("Tracks every channel against the reference channel. For a response curve, set the simulator to Swept sine; fixed tones give a single point.");self.sine_note.setWordWrap(True);l.addWidget(self.sine_note)
+        l=self.side_page();self.sine_note=QtWidgets.QLabel("Tracks every channel against the reference channel.");self.sine_note.setWordWrap(True);l.addWidget(self.sine_note)
         self.sine_channel=QtWidgets.QComboBox();self.sine_channel.addItem("CH001");l.addWidget(self.sine_channel);self.sine_channel.currentIndexChanged.connect(self.request_redraw)
         self.sine_plot,self.sine_line=self.plot("Fundamental peak amplitude vs tracked frequency","Amplitude","Frequency (Hz)",self.COLORS[0]);self.sine_phase,self.sine_phase_line=self.plot("Relative phase","Degrees","Frequency (Hz)",self.COLORS[1])
         l.addWidget(self.sine_plot,1);l.addWidget(self.sine_phase,1);self.sine_values=QtWidgets.QLabel("No valid tracking result");l.addWidget(self.sine_values)
@@ -850,7 +852,7 @@ class Dashboard(QtWidgets.QMainWindow):
                 self.note.setText("Displayed tracked response exported (latest 2000 windows)")
             except OSError as e:self.note.setText(str(e))
     def make_shock(self):
-        l=self.side_page();self.shock_note=QtWidgets.QLabel("Captures from a trigger onward (no pre-trigger). The simulator repeats a pulse every second in Shock / transient mode; Capture now starts a capture without a trigger.");self.shock_note.setWordWrap(True);l.addWidget(self.shock_note)
+        l=self.side_page();self.shock_note=QtWidgets.QLabel("Captures from the trigger onward (no pre-trigger).");self.shock_note.setWordWrap(True);l.addWidget(self.shock_note)
         self.event_wave,self.event_wave_line=self.plot("Triggered event waveform","Acceleration","Time after trigger (s)",self.COLORS[0]);self.event_wave_line.setDownsampling(auto=True,method="peak");self.srs,self.srs_line=self.plot("Shock response spectrum — absolute acceleration","Amplitude","Natural frequency (Hz)",self.COLORS[2])
         self.srs_residual=self.srs.plot(pen=pg.mkPen(self.COLORS[1],width=1));self.srs_last=None;self.srs_band_curves=[];self.srs.addLegend();self.srs.plotItem.legend.addItem(self.srs_line,"Primary maximax");self.srs.plotItem.legend.addItem(self.srs_residual,"Residual maximax");self.graphs.items[self.srs]["base_legend"]=True
         self.srs.setLogMode(x=True,y=False);l.addWidget(self.event_wave,1);l.addWidget(self.srs,1);self.shock_values=QtWidgets.QLabel("Awaiting trigger");l.addWidget(self.shock_values)
@@ -980,10 +982,10 @@ class Dashboard(QtWidgets.QMainWindow):
         browse.clicked.connect(self.browse_event);self.event_storage=QtWidgets.QComboBox();self.event_storage.addItems(["TDMS engineering","Raw voltage"]);f.addRow("Recording format",self.event_storage);self.event_seconds=self.spin(.05,86400,600,2);self.event_mode=QtWidgets.QComboBox();self.event_mode.addItems(["Manual","Positive","Negative","Transient"]);self.event_channel=self.spin(1,160,1);self.event_threshold=self.spin(-1000000,1000000,5,3)
         for k,v in [("Recording duration (s)",self.event_seconds),("Trigger mode",self.event_mode),("Trigger channel",self.event_channel),("Threshold (engineering units)",self.event_threshold)]:f.addRow(k,v)
         self.stats_on=QtWidgets.QCheckBox("Statistics log: RMS, min, max, peak with time");self.stats_on.setChecked(True)
-        self.stats_on.setToolTip("Writes <name>_stats.csv (statistics.csv without a name) next to the recording: one row per channel and interval with timestamp and elapsed seconds, in the channel unit.")
-        self.stats_interval=self.spin(.1,3600,1,2);self.stats_interval.setSuffix(" s");self.stats_interval.setToolTip("Length of each statistics interval; the values cover all samples in the interval")
+        self.stats_on.setToolTip("Writes <name>_stats.csv next to the recording")
+        self.stats_interval=self.spin(.1,3600,1,2);self.stats_interval.setSuffix(" s");self.stats_interval.setToolTip("Length of each statistics interval")
         self.stats_on.toggled.connect(self.stats_interval.setEnabled);f.addRow(self.stats_on);f.addRow("Statistics interval",self.stats_interval)
-        hint=QtWidgets.QLabel("Connect for preview of all source channels. Enable recording channels in Channel setup. Arm, then F6 or mouse for manual; threshold modes wait for a crossing. TDMS engineering data or raw voltage is streamed to disk with channel setup; allow sufficient free space.");hint.setWordWrap(True);f.addRow(hint)
+        hint=QtWidgets.QLabel("Arm, then press F6 or Trigger. Threshold modes wait for a crossing.");hint.setWordWrap(True);f.addRow(hint)
         row=QtWidgets.QHBoxLayout();self.verify_btn=QtWidgets.QPushButton("Verify all channels");self.arm_btn=QtWidgets.QPushButton("Arm recording");self.fire_btn=QtWidgets.QPushButton("Trigger (F6)");self.cancel_btn=QtWidgets.QPushButton("Stop recording")
         for b in (self.verify_btn,self.arm_btn,self.fire_btn,self.cancel_btn):row.addWidget(b)
         f.addRow(row);self.event_status=QtWidgets.QLabel("PREVIEW");self.event_size=QtWidgets.QLabel("—");f.addRow("Estimated waveform data",self.event_size);self.event_status.setWordWrap(True);f.addRow("Status",self.event_status);l.addWidget(g)
@@ -1043,7 +1045,6 @@ class Dashboard(QtWidgets.QMainWindow):
         if self.datalog_pending and state=="ARMED":
             self.datalog_pending=False;self.fire_event()
         if self.datalog_pending and state not in ("ARMING","ARMED","PREVIEW") :self.datalog_pending=False
-        logging_on=state in ("CAPTURING",) or (state in ("ARMING","ARMED") and self.datalog_pending)
         self.log_start.setVisible(connected and not active);self.log_channels.setVisible(connected and not active);self.log_name.setVisible(connected and not active);self.log_stop.setVisible(connected and active);self.log_state.setVisible(connected and (active or state=="FAULT"))
         self.log_state.setText(f"● LOGGING  {n/max(self.frame[0].fs,1) if self.frame is not None else 0:,.1f} s" if state=="CAPTURING" else ("● Starting…" if active else ("● "+(path or "Datalog failed")[:60] if state=="FAULT" else "")))
         self.verify_btn.setEnabled(connected);self.arm_btn.setEnabled(connected and not active);self.fire_btn.setEnabled(connected and state=="ARMED" and self.event_mode.currentText()=="Manual");self.cancel_btn.setEnabled(connected and active)
@@ -1056,12 +1057,12 @@ class Dashboard(QtWidgets.QMainWindow):
         running=bool(self.worker and self.worker.isRunning())
         self.reference.setEnabled(mode!="Live / FFT" and not running)
         if running and self.worker.settings.get("analysis")!=mode:
-            self.worker.settings["analysis"]=mode;self.note.setText(f"Analysis switched to {mode}.")
+            self.worker.settings["analysis"]=mode
         # Peak hold supports amplitude/PSD, not averaged cross estimates.
     def make_channels(self):
-        l=self.page();lab=QtWidgets.QLabel("Engineering = voltage × calibration factor / sensitivity (V/unit) + offset. Enable selects captured channels; live preview includes every available source channel. Direction is metadata.");lab.setWordWrap(True);l.addWidget(lab)
+        l=self.page();lab=QtWidgets.QLabel("Value = volts × calibration factor / sensitivity + offset. Enable = recorded.");lab.setWordWrap(True);l.addWidget(lab)
         bar=QtWidgets.QHBoxLayout();self.save_channels=QtWidgets.QPushButton("Save setup");self.load_channels=QtWidgets.QPushButton("Recall / import");self.print_channels=QtWidgets.QPushButton("Print setup");self.enable_all=QtWidgets.QPushButton("Enable all");self.enable_none=QtWidgets.QPushButton("Disable all")
-        self.unit_btn=QtWidgets.QPushButton("Set unit / sensitivity…");self.unit_btn.setToolTip("Give many channels an engineering unit (g, m/s²) and sensitivity at once, so the graphs can show g, m/s² and dB")
+        self.unit_btn=QtWidgets.QPushButton("Set unit / sensitivity…");self.unit_btn.setToolTip("Set unit and sensitivity for many channels")
         self.unit_btn.clicked.connect(self.set_unit_sensitivity)
         for b in (self.load_channels,self.save_channels,self.print_channels,self.unit_btn,self.enable_all,self.enable_none):bar.addWidget(b)
         bar.addStretch();l.addLayout(bar)
@@ -1070,21 +1071,21 @@ class Dashboard(QtWidgets.QMainWindow):
     def set_unit_sensitivity(self):
         """Set unit and sensitivity (mV per unit) on several channels. Engineering = volts x factor / sensitivity + offset."""
         if self.worker and self.worker.isRunning():
-            self.note.setText("Disconnect before changing the channel setup, then connect again to apply it.");return
+            self.note.setText("Disconnect first.");return
         dialog=QtWidgets.QDialog(self);dialog.setWindowTitle("Set unit / sensitivity");form=QtWidgets.QFormLayout(dialog)
         unit=QtWidgets.QComboBox();unit.addItems(("g","m/s²","V"))
         sens=QtWidgets.QDoubleSpinBox();sens.setRange(.001,1e6);sens.setDecimals(3);sens.setValue(100.);sens.setSuffix(" mV per unit")
         scope=QtWidgets.QComboBox();scope.addItems(("All 160 channels","Channels ticked in the Live list","Channels enabled for recording"))
         unit.currentTextChanged.connect(lambda text:(sens.setEnabled(text!="V"),sens.setValue(1000.) if text=="V" else None))
         form.addRow("Unit",unit);form.addRow("Sensitivity",sens);form.addRow("Apply to",scope)
-        info=QtWidgets.QLabel("Example: an accelerometer of 100 mV/g → unit g, 100 mV per unit. After this, connect again; the graphs, tables and recording then use g.");info.setWordWrap(True);form.addRow(info)
+        info=QtWidgets.QLabel("A 100 mV/g sensor: unit g, 100 mV per unit. Connect again to apply.");info.setWordWrap(True);form.addRow(info)
         box=QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Ok|QtWidgets.QDialogButtonBox.StandardButton.Cancel);form.addRow(box)
         box.accepted.connect(dialog.accept);box.rejected.connect(dialog.reject)
         if dialog.exec()!=QtWidgets.QDialog.DialogCode.Accepted:return
         if scope.currentIndex()==1:targets=list(self.selected())
         elif scope.currentIndex()==2:targets=[i for i in range(160) if self.config.item(i,6).checkState()==QtCore.Qt.CheckState.Checked]
         else:targets=list(range(160))
-        if not targets:self.note.setText("No channels to change: tick channels in the Live list first.");return
+        if not targets:self.note.setText("No channels ticked.");return
         for i in targets:self.config.item(i,3).setText(unit.currentText());self.config.item(i,7).setText(f"{sens.value()/1000:g}")
         self.note.setText(f"{len(targets)} channels set to {unit.currentText()} at {sens.value():g} mV per unit. Connect again to apply.")
     def enable_channels(self,enabled):
@@ -1107,7 +1108,7 @@ class Dashboard(QtWidgets.QMainWindow):
         l=self.page();g=QtWidgets.QGroupBox("Stream health");f=QtWidgets.QFormLayout(g);self.diag={}
         for k in ("Run","Sequence","First sample","Next sample","DSP blocks","Skipped by live analysis","Invalid blocks","Display frames replaced","Observed payload rate","Current analysis"):
             lab=QtWidgets.QLabel("—");f.addRow(k,lab);self.diag[k]=lab
-            if k.startswith("Skipped"):lab.setToolTip("Samples the live display analysis did not process because it fell behind.\nRecording to TDMS is separate; see the writer count below.");f.labelForField(lab).setToolTip(lab.toolTip())
+            if k.startswith("Skipped"):lab.setToolTip("Blocks the live analysis skipped. Recording is not affected.");f.labelForField(lab).setToolTip(lab.toolTip())
         self.jki_details=QtWidgets.QLabel()
         self.jki_details.setWordWrap(True)
         self.jki_details.hide()
@@ -1222,12 +1223,12 @@ class Dashboard(QtWidgets.QMainWindow):
         from acceleration_units import rms_text
         mode=self.rms_output.currentIndex()
         self.table.horizontalHeaderItem(1).setText(("RMS","g RMS","m/s² RMS","dB","dB")[mode])
-        msg="Min, Max and Peak stay in channel units."
+        msg=""
         if mode and self.raw_accel.currentIndex()==0 and "raw" in getattr(self,"units",[]):
             msg="Choose the raw input unit to convert RMS."
         elif mode>=3:
-            msg=self.rms_output.currentText()+" • RMS only. Min, Max and Peak stay linear."
-        self.rms_hint.setText(msg)
+            msg="Min, Max and Peak stay linear."
+        self.rms_hint.setText(msg);self.rms_hint.setVisible(bool(msg))
         if self.displayed is None:return
         stats=self.displayed[1]["stats"]
         if len(stats)!=self.table.rowCount():return
@@ -1279,7 +1280,7 @@ class Dashboard(QtWidgets.QMainWindow):
             self.displayed=(f,r,*self.frame[2:])
             n=self.message_wave.shape[1]
             self.status_details.setText(f"{len(self.message_wave)} ch · {n*1000/f.fs:.1f} ms")
-            self.status_details.setToolTip(f"JKI waveform and RMS: {n:,} samples/channel at {f.fs:g} S/s. FFT uses continuous analysis frames.")
+            self.status_details.setToolTip(f"{n:,} samples per channel at {f.fs:g} S/s")
         self.redraw=False;self.export_btn.setEnabled(r["amplitude"] is not None);self.export_action.setEnabled(self.export_btn.isEnabled())
         if self.table.rowCount()!=f.data.shape[0]:return
         page=self.pages.currentIndex()

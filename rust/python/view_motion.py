@@ -27,6 +27,7 @@ class ViewMotion:
         """Remember that the user moved the view of this plot (mouse drag / wheel)."""
         self._s(p)
         p.getViewBox().sigRangeChangedManually.connect(lambda *_a, p=p: self.mark_manual(p))
+        p.plotItem.autoBtn.clicked.connect(lambda *_a, p=p: self.reset(p))   # the "A" button in the corner
 
     def mark_manual(self, p):
         self._s(p)["manual"] = True

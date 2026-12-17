@@ -30,7 +30,7 @@ def update(win):
         if target!=win.state.text():
             win.set_state(target)
     win.jki_summary.setText(f"JKI  {monitor.channels} ch  {rate}   |   Gaps >{row['gap_threshold_ms']} ms: {row['arrival_gaps']}   |   DSP skips: {pipe.skipped}  ")
-    win.jki_summary.setToolTip("Rolling 10 s receiver rate. No sender sample counter. See Diagnostics.")
+    win.jki_summary.setToolTip("Receiver rate over 10 s")
     clock="auto / provisional" if monitor.auto_rate else "manual"
     detail = (f"{state}   •   {row['channels']} channels   •   {rate} received (10 s)   •   {row['configured_hz']:,.0f} FFT ({clock})\n"
               f"{row['messages']:,} messages   •   {row['samples_per_channel']:,} samples/channel this segment   •   Latest block: {row['last_block']:,}   •   Longest gap: {row['max_gap_ms']} ms\n"
