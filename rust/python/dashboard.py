@@ -722,26 +722,35 @@ class Dashboard(QtWidgets.QMainWindow):
         for b in (self.verify_btn,self.arm_btn,self.fire_btn,self.cancel_btn):row.addWidget(b)
         f.addRow(row);self.event_status=QtWidgets.QLabel("PREVIEW");self.event_size=QtWidgets.QLabel("—");f.addRow("Estimated waveform data",self.event_size);self.event_status.setWordWrap(True);f.addRow("Status",self.event_status);l.addWidget(g)
         self.event_fields=[self.event_folder,browse,self.event_storage,self.event_seconds,self.event_mode,self.event_channel,self.event_threshold]
-        self.verify_btn.clicked.connect(self.verify_all);self.arm_btn.clicked.connect(self.arm_event);self.fire_btn.clicked.connect(self.fire_event);self.cancel_btn.clicked.connect(self.cancel_event)
+        self.verify_btn.clicked.connect(self.verify_all);self.arm_btn.clicked.connect(lambda *_:self.arm_event());self.fire_btn.clicked.connect(self.fire_event);self.cancel_btn.clicked.connect(self.cancel_event)
     def browse_event(self):
         p=QtWidgets.QFileDialog.getExistingDirectory(self,"Event folder",self.event_folder.text())
         if p:self.event_folder.setText(p)
     def verify_all(self):
         self.nav.setCurrentIndex(0);self.set_all(True);self.grid_domain.setCurrentText("Time waveform");self.grid_size.setCurrentText("16");self.layout_mode.setCurrentText("Grid");self.freeze.setChecked(False)
         self.note.setText("Preview all source channels — recording status unchanged.")
-    def arm_event(self):
+    def arm_event(self,seconds=None):
         if not self.worker or not self.worker.isRunning() or self.state.text()!="CONNECTED" or self.frame is None:return
         try:
             rows=self.channel_rows();ch=self.event_channel.value()-1
             if ch>=self.frame[0].data.shape[0] or rows[ch][6]!="1":raise ValueError("Trigger channel must be available and enabled")
             if not self.event_folder.text().strip():raise ValueError("Select an event folder")
-            self.worker.capture_command("arm",dict(rows=rows,folder=self.event_folder.text(),seconds=self.event_seconds.value(),mode=self.event_mode.currentText(),channel=ch,threshold=self.event_threshold.value(),storage=self.event_storage.currentText()))
+            self.worker.capture_command("arm",dict(rows=rows,folder=self.event_folder.text(),seconds=seconds if seconds is not None else self.event_seconds.value(),mode=self.event_mode.currentText(),channel=ch,threshold=self.event_threshold.value(),storage=self.event_storage.currentText()))
             self.arm_btn.setEnabled(False)
         except (ValueError,queue.Full) as exc:self.note.setText(str(exc))
     def start_datalog(self):
         """One-click recording: arm a manual capture and fire it as soon as the writer reports ARMED."""
         if not self.worker or self.state.text()!="CONNECTED" or self.frame is None:return
-        self.event_mode.setCurrentText("Manual");self.datalog_pending=True;self.arm_event()
+        folder=pathlib.Path(self.event_folder.text().strip() or str(pathlib.Path.home()/"VibrationCaptures")).expanduser()
+        try:
+            folder.mkdir(parents=True,exist_ok=True);import shutil
+            c=self.frame[0].data.shape[0];fs=self.frame[0].fs;enabled=max(1,sum(self.config.item(i,6).checkState()==QtCore.Qt.CheckState.Checked for i in range(c)))
+            per_second=enabled*fs*4*(1.15 if self.event_storage.currentText()=="TDMS engineering" else 1.);free=shutil.disk_usage(folder).free-2*1024**3
+            seconds=min(86400.,free/per_second)
+            if seconds<5:raise OSError(f"Not enough free disk space in {folder} ({max(free,0)/1e9:.1f} GB usable). Choose another folder in Acquisition setup.")
+        except OSError as exc:
+            QtWidgets.QMessageBox.warning(self,"Datalog cannot start",str(exc));return
+        self.event_mode.setCurrentText("Manual");self.event_seconds.setValue(seconds);self.datalog_pending=True;self.event_error_shown=False;self.arm_event(seconds)
         if self.arm_btn.isEnabled():self.datalog_pending=False
     def stop_datalog(self):
         self.datalog_pending=False;self.cancel_event()
@@ -759,12 +768,14 @@ class Dashboard(QtWidgets.QMainWindow):
         self.event_status.setText(f"{state} | {n:,}/{target:,} samples/ch | {path}")
         if self.frame is not None:
             c=self.frame[0].data.shape[0];fs=self.frame[0].fs;enabled=sum(self.config.item(i,6).checkState()==QtCore.Qt.CheckState.Checked for i in range(c));self.event_size.setText(f"{enabled} channels · {enabled*fs*4*self.event_seconds.value()/1e9:.3f} GB")
+        if state=="FAULT" and getattr(self,"event_error_shown",True) is False:
+            self.event_error_shown=True;self.datalog_pending=False;QtWidgets.QMessageBox.warning(self,"Datalog failed",path or "Recording could not start")
         if self.datalog_pending and state=="ARMED":
             self.datalog_pending=False;self.fire_event()
         if self.datalog_pending and state not in ("ARMING","ARMED","PREVIEW") :self.datalog_pending=False
         logging_on=state in ("CAPTURING",) or (state in ("ARMING","ARMED") and self.datalog_pending)
-        self.log_start.setVisible(connected and not active);self.log_stop.setVisible(connected and active);self.log_state.setVisible(connected and active)
-        self.log_state.setText(f"● LOGGING  {n/max(self.frame[0].fs,1) if self.frame is not None else 0:,.1f} s" if state=="CAPTURING" else ("● Starting…" if active else ""))
+        self.log_start.setVisible(connected and not active);self.log_stop.setVisible(connected and active);self.log_state.setVisible(connected and (active or state=="FAULT"))
+        self.log_state.setText(f"● LOGGING  {n/max(self.frame[0].fs,1) if self.frame is not None else 0:,.1f} s" if state=="CAPTURING" else ("● Starting…" if active else ("● "+(path or "Datalog failed")[:60] if state=="FAULT" else "")))
         self.verify_btn.setEnabled(connected);self.arm_btn.setEnabled(connected and not active);self.fire_btn.setEnabled(connected and state=="ARMED" and self.event_mode.currentText()=="Manual");self.cancel_btn.setEnabled(connected and active)
         for field in self.event_fields:field.setEnabled(not active)
         if hasattr(self,"menus"):
