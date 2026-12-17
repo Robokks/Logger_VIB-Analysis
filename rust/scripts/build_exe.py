@@ -22,7 +22,7 @@ EXCLUDES = ["PySide6.QtWebEngineCore", "PySide6.QtWebEngineWidgets", "PySide6.Qt
 # Modules the dashboard loads only when a feature is used.
 HIDDEN = ["jki_sgl", "jki_monitor", "jki_status", "jki_waveform_transport", "jki_stream_reader", "daq_input", "network_stream_transport",
           "nw_adapter", "tdms_recording", "scipy_live", "offline_random", "offline_review", "offline_sine", "offline_transient",
-          "recorded_batch", "run_review", "run_data", "word_chart", "live_filter", "splash", "view_motion", "acceleration_units",
+          "recorded_batch", "run_review", "run_data", "word_chart", "live_filter", "splash", "view_motion", "branding", "hover_popup", "acceleration_units",
           "nwstreams", "nidaqmx", "nptdms", "pyuff", "openpyxl", "docx", "scipy.special._cdflib", "scipy.signal"]
 
 
@@ -61,6 +61,7 @@ def main():
         command += ["--add-binary", f"{dll};."]
     else:
         print("Note: target\\release\\vibration_engine.dll was not found; the exe will run on the SciPy backend only.")
+    command += ["--add-data", f"{ROOT / 'python' / 'assets'};assets"]
     for module in EXCLUDES:
         command += ["--exclude-module", module]
     for module in HIDDEN:

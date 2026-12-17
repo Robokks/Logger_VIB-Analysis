@@ -130,7 +130,10 @@ class Dashboard(QtWidgets.QMainWindow):
         self.configure_font();self.setWindowTitle("Vibration DAS");self.resize(1480,900);self.setMinimumSize(800,560);self.restore_window()
         root=QtWidgets.QWidget(objectName="root");self.setCentralWidget(root);outer=QtWidgets.QVBoxLayout(root);outer.setContentsMargins(0,0,0,0);outer.setSpacing(0)
         header=QtWidgets.QFrame(objectName="header");h=QtWidgets.QHBoxLayout(header);h.setContentsMargins(16,9,16,9);h.setSpacing(10)
-        mark=QtWidgets.QLabel("VA",objectName="logo");mark.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter);mark.setFixedSize(38,38);h.addWidget(mark)
+        import branding;banner=branding.logo_pixmap(36)
+        if banner is not None:mark=QtWidgets.QLabel(objectName="logo");mark.setPixmap(banner);mark.setFixedSize(banner.deviceIndependentSize().toSize());mark.setStyleSheet("background:transparent");mark.setToolTip("Dynaspede")
+        else:mark=QtWidgets.QLabel("VA",objectName="logo");mark.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter);mark.setFixedSize(38,38)
+        h.addWidget(mark)
         brand=QtWidgets.QVBoxLayout();brand.setSpacing(0);brand.addWidget(QtWidgets.QLabel("VIBRATION DAS",objectName="brand"));h.addLayout(brand);h.addStretch()
         self.state=QtWidgets.QLabel("DISCONNECTED",objectName="state");h.addWidget(self.state)
         self.theme=QtWidgets.QComboBox();self.theme.addItems(["Light","Dark"]);self.theme.setToolTip("Appearance");h.addWidget(self.theme)
@@ -1364,7 +1367,9 @@ class Dashboard(QtWidgets.QMainWindow):
         for dialog in self.findChildren(RunReview):dialog.close()
         event.accept()
 def app_icon():
-    """Application icon drawn in code, so the window and taskbar show the product mark and not a Python icon."""
+    """Window and taskbar icon: the Dynaspede emblem, or a mark drawn in code if the logo file is missing."""
+    import branding;custom=branding.brand_icon()
+    if custom is not None:return custom
     icon=QtGui.QIcon()
     for n in (16,24,32,48,64,128,256):
         pix=QtGui.QPixmap(n,n);pix.fill(QtCore.Qt.GlobalColor.transparent);q=QtGui.QPainter(pix);q.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)

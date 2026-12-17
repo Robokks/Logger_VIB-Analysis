@@ -23,6 +23,8 @@ class Splash(QtWidgets.QWidget):
         self.setAttribute(QtCore.Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setFixedSize(self.WIDTH, self.HEIGHT)
         self.title, self.message = title, subtitle
+        import branding
+        self.logo = branding.logo_pixmap(58)
         self.progress = 0.0          # shown progress, eased towards the target
         self.target = 0.04
         self.started = time.monotonic()
@@ -97,26 +99,31 @@ class Splash(QtWidgets.QWidget):
         q.setBrush(gradient)
         q.drawRoundedRect(card, 16, 16)
 
-        # product mark: rounded square with the zig-zag trace used by the app icon
-        mark = QtCore.QRectF(40, 38, 58, 58)
-        q.setBrush(BLUE)
-        q.drawRoundedRect(mark, 13, 13)
-        path = QtGui.QPainterPath()
-        path.moveTo(mark.left()+mark.width()*.12, mark.top()+mark.height()*.55)
-        for k in range(1, 9):
-            path.lineTo(mark.left()+mark.width()*(.12+.76*k/8),
-                        mark.top()+mark.height()*(.5+(.28 if k % 2 else -.28)*(1 if k < 7 else .4)))
-        pen = QtGui.QPen(QtGui.QColor("white"), 3.4)
-        pen.setCapStyle(QtCore.Qt.PenCapStyle.RoundCap)
-        pen.setJoinStyle(QtCore.Qt.PenJoinStyle.RoundJoin)
-        q.setPen(pen)
-        q.setBrush(QtCore.Qt.BrushStyle.NoBrush)
-        q.drawPath(path)
+        # Dynaspede logo banner when available, otherwise the drawn product mark
+        if self.logo is not None:
+            q.drawPixmap(QtCore.QPointF(40, 38), self.logo)
+            title_x = 40 + self.logo.deviceIndependentSize().width() + 22
+        else:
+            mark = QtCore.QRectF(40, 38, 58, 58)
+            q.setBrush(BLUE)
+            q.drawRoundedRect(mark, 13, 13)
+            path = QtGui.QPainterPath()
+            path.moveTo(mark.left()+mark.width()*.12, mark.top()+mark.height()*.55)
+            for k in range(1, 9):
+                path.lineTo(mark.left()+mark.width()*(.12+.76*k/8),
+                            mark.top()+mark.height()*(.5+(.28 if k % 2 else -.28)*(1 if k < 7 else .4)))
+            pen = QtGui.QPen(QtGui.QColor("white"), 3.4)
+            pen.setCapStyle(QtCore.Qt.PenCapStyle.RoundCap)
+            pen.setJoinStyle(QtCore.Qt.PenJoinStyle.RoundJoin)
+            q.setPen(pen)
+            q.setBrush(QtCore.Qt.BrushStyle.NoBrush)
+            q.drawPath(path)
+            title_x = 114
 
-        font = QtGui.QFont("Segoe UI", 21, QtGui.QFont.Weight.Bold)
+        font = QtGui.QFont("Segoe UI", 20, QtGui.QFont.Weight.Bold)
         q.setFont(font)
         q.setPen(QtGui.QColor("white"))
-        q.drawText(QtCore.QRectF(114, 38, w-150, 58), QtCore.Qt.AlignmentFlag.AlignVCenter, self.title)
+        q.drawText(QtCore.QRectF(title_x, 38, w-title_x-40, 58), QtCore.Qt.AlignmentFlag.AlignVCenter, self.title)
 
         # animated waveform: a few tones that scroll and breathe, fading in from the left
         top, bottom = 118, 232
