@@ -15,7 +15,7 @@ class TestWorkstation(unittest.TestCase):
                 win=Dashboard();win.resize(1280,800);win.show()
                 try:
                     self.assertTrue(server.ready.wait(10));self.assertIsNone(server.error)
-                    win.nav.setCurrentIndex(4);win.analysis.setCurrentText(mode);win.port.setValue(server.port)
+                    win.saved_selection=[0];win.nav.setCurrentIndex(4);win.analysis.setCurrentText(mode);win.port.setValue(server.port)
                     win.config.item(0,4).setText("2");win.config.item(0,1).setText("Reference")
                     win.connect_btn.click();win.nav.setCurrentIndex(page)
                     deadline=time.monotonic()+15

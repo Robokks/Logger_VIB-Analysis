@@ -53,7 +53,7 @@ class TestDashboardReview(unittest.TestCase):
             self.assertTrue(server.ready.wait(10));win.port.setValue(server.port)
             win.connect_btn.click();self.assertTrue(wait(lambda:win.state.text()=="CONNECTED" and win.displayed is not None and win.displayed[1]["amplitude"] is not None),win.note.text())
             self.assertFalse(win.connect_btn.isEnabled());self.assertEqual(win.state.text(),"CONNECTED")
-            self.assertEqual(win.selected(),[0]);self.assertIn("1,000.00 Hz",win.cursor_value.text())
+            self.assertEqual(win.selected(),[0,1,2,3]);self.assertIn("1,000.00 Hz",win.cursor_value.text())
             win.all_btn.click();self.assertEqual(len(win.selected()),20)
             self.assertEqual(len(win.extra_curves),19)
             win.search.setText("CH020");self.assertTrue(win.table.isRowHidden(0));self.assertFalse(win.table.isRowHidden(19));self.assertEqual(len(win.selected()),20);win.search.clear()

@@ -1,5 +1,5 @@
 """Windows desktop real-time vibration dashboard using TCP and actual Rust DLL."""
-import argparse,csv,pathlib,socket,sys,threading,time
+import argparse,tempfile,csv,pathlib,socket,sys,threading,time
 from contextlib import ExitStack
 import numpy as np
 from PySide6 import QtCore,QtWidgets,QtGui
@@ -134,7 +134,10 @@ class Dashboard(QtWidgets.QMainWindow):
         brand=QtWidgets.QVBoxLayout();brand.setSpacing(0);brand.addWidget(QtWidgets.QLabel("VIBRATION DAS",objectName="brand"));brand.addWidget(QtWidgets.QLabel("GENERAL-PURPOSE ANALYSIS",objectName="subbrand"));h.addLayout(brand);h.addStretch()
         self.state=QtWidgets.QLabel("DISCONNECTED",objectName="state");h.addWidget(self.state)
         self.theme=QtWidgets.QComboBox();self.theme.addItems(["Light","Dark"]);self.theme.setToolTip("Appearance");h.addWidget(self.theme)
-        self.connect_btn=QtWidgets.QPushButton("Connect",objectName="connect");self.disconnect_btn=QtWidgets.QPushButton("Disconnect");h.addWidget(self.connect_btn);h.addWidget(self.disconnect_btn);outer.addWidget(header)
+        self.connect_btn=QtWidgets.QPushButton("Connect",objectName="connect");self.disconnect_btn=QtWidgets.QPushButton("Disconnect");self.log_start=QtWidgets.QPushButton("● Start datalog",objectName="logstart");self.log_stop=QtWidgets.QPushButton("■ Stop datalog",objectName="logstop");self.log_state=QtWidgets.QLabel("",objectName="logstate");self.datalog_pending=False
+        self.log_start.setToolTip("Record all enabled channels to TDMS now, using the folder, format and duration in Acquisition setup");self.log_stop.setToolTip("Stop recording and close the TDMS file")
+        h.insertWidget(h.indexOf(self.state),self.log_state);h.insertWidget(h.indexOf(self.state),self.log_start);h.insertWidget(h.indexOf(self.state),self.log_stop)
+        self.log_start.clicked.connect(self.start_datalog);self.log_stop.clicked.connect(self.stop_datalog);h.addWidget(self.connect_btn);h.addWidget(self.disconnect_btn);outer.addWidget(header)
         self.connect_btn.clicked.connect(self.connect_source);self.disconnect_btn.clicked.connect(self.disconnect_source)
         self.nav=QtWidgets.QTabBar(objectName="nav");self.nav.setExpanding(False);self.nav.setUsesScrollButtons(True);self.nav.setIconSize(QtCore.QSize(16,16))
         for title,symbol in zip(self.PAGES,("wave","spectrum","sine","shock","settings","channels","health")):self.nav.addTab(self.nav_icon(symbol),title)
@@ -159,7 +162,7 @@ class Dashboard(QtWidgets.QMainWindow):
         ml.addWidget(self.graph_toolbar)
         self.pages=QtWidgets.QStackedWidget();ml.addWidget(self.pages,1)
         self.setup_controls=[];self.make_live();self.make_random();self.make_sine();self.make_shock();self.make_setup();self.make_channels();self.make_diagnostics()
-        self.note=QtWidgets.QLabel("Start the independent Windows TCP simulator, then connect.");self.note.setWordWrap(True);self.statusBar().addWidget(self.note,1)
+        self.note=QtWidgets.QLabel("Start the simulator, then click Connect.");self.note.setWordWrap(True);self.note.setStyleSheet("padding:3px 8px;font-size:13px");self.statusBar().addWidget(self.note,1)
         self.timer=QtCore.QTimer(self);self.timer.timeout.connect(self.tick);self.timer.start(100)
         self.nav.currentChanged.connect(self.navigate);self.navigate(0);self.buttons(False)
         self.theme.currentTextChanged.connect(self.apply_theme);self.apply_range.clicked.connect(self.range_changed);self.db.toggled.connect(self.range_changed);self.logfreq.toggled.connect(self.range_changed)
@@ -202,8 +205,13 @@ class Dashboard(QtWidgets.QMainWindow):
         QFrame#card,QFrame#graphToolbar{{background:{card};border:1px solid {border};border-radius:7px}} QWidget#gridSurface,QWidget#gridViewport,QScrollArea#gridScroll{{background:{bg}}} QFrame#graphToolbar QComboBox,QFrame#graphToolbar QPushButton,QFrame#graphToolbar QToolButton{{min-height:24px;padding:2px 5px;border:1px solid {border};border-radius:4px;background:{card}}} QFrame#graphToolbar QToolButton::menu-indicator{{subcontrol-position:right center}}
         QGroupBox{{font-weight:600;border:1px solid {border};border-radius:7px;margin-top:12px;padding:9px;background:{card}}} QGroupBox::title{{subcontrol-origin:margin;left:10px;padding:0 5px}}
         QPushButton{{min-height:28px;padding:3px 10px;border:1px solid {border};border-radius:6px;background:{card};font-weight:600}} QPushButton:hover{{background:{soft};border-color:{blue}}}
-        QPushButton:disabled{{background:{grid};color:{muted};border-color:{border}}} QPushButton#connect{{background:#1769d2;color:white;border:1px solid #1769d2}} QPushButton#connect:disabled{{background:#45586e;color:#a9bbcd;border:1px solid #65768a}}
+        QPushButton:disabled{{background:{grid};color:{muted};border-color:{border}}} QPushButton#connect{{background:#1769d2;color:white;border:1px solid #1769d2}} QPushButton#logstart{{background:#c62828;color:white;border:1px solid #c62828}} QPushButton#logstart:disabled{{background:#7d4b4b;color:#d8c0c0;border:1px solid #7d4b4b}} QPushButton#logstop{{background:#ffffff;color:#c62828;border:1px solid #c62828}} QLabel#logstate{{color:#ffb4b4;font-weight:700;padding-right:6px}} QPushButton#connect:disabled{{background:#45586e;color:#a9bbcd;border:1px solid #65768a}}
         QLineEdit,QComboBox,QSpinBox,QDoubleSpinBox{{min-height:26px;padding:3px 6px;border:1px solid {border};border-radius:5px;background:{card}}}
+        QSpinBox,QDoubleSpinBox{{padding-right:22px}} QSpinBox::up-button,QDoubleSpinBox::up-button{{subcontrol-origin:border;subcontrol-position:top right;width:20px;border-left:1px solid {border};border-top-right-radius:5px;background:{grid}}}
+        QSpinBox::down-button,QDoubleSpinBox::down-button{{subcontrol-origin:border;subcontrol-position:bottom right;width:20px;border-left:1px solid {border};border-bottom-right-radius:5px;background:{grid}}}
+        QSpinBox::up-button:hover,QDoubleSpinBox::up-button:hover,QSpinBox::down-button:hover,QDoubleSpinBox::down-button:hover{{background:{soft}}}
+        QSpinBox::up-arrow,QDoubleSpinBox::up-arrow{{image:url("{self.arrow('up',ink)}");width:9px;height:6px}} QSpinBox::down-arrow,QDoubleSpinBox::down-arrow{{image:url("{self.arrow('down',ink)}");width:9px;height:6px}}
+        QComboBox{{padding-right:22px}} QComboBox::drop-down{{subcontrol-origin:border;subcontrol-position:center right;width:22px;border:0}} QComboBox::down-arrow{{image:url("{self.arrow('down',ink)}");width:9px;height:6px}}
         QTableWidget{{background:{card};alternate-background-color:{bg};gridline-color:{grid};border:1px solid {border};selection-background-color:{soft};selection-color:{ink}}}
         QHeaderView::section{{background:{grid};padding:6px;border:0;font-weight:600}} QSplitter::handle{{background:{border}}}
         QMenuBar,QMenu{{background:{card};color:{ink}}} QMenuBar::item:selected,QMenu::item:selected{{background:{soft};color:{blue}}} QCheckBox{{spacing:6px}} QStatusBar{{background:{card};border-top:1px solid {border}}} QScrollArea{{border:0;background:{bg}}}
@@ -223,9 +231,16 @@ class Dashboard(QtWidgets.QMainWindow):
             a.setLabel(text=a.labelText,units=a.labelUnits,color=fg,**{"font-size":"10pt"})
         title=p.plotItem.titleLabel;title.setText(title.text,color=fg,size="11pt")
         if p.plotItem.legend is not None:p.plotItem.legend.setLabelTextColor(fg)
+    def arrow(self,direction,colour):
+        """Small triangle PNG for spin boxes and combo boxes; Qt style sheets need an image file."""
+        folder=pathlib.Path(tempfile.gettempdir())/"vibration-das-ui";folder.mkdir(exist_ok=True);path=folder/f"{direction}-{colour.lstrip('#')}.png"
+        if not path.exists():
+            pix=QtGui.QPixmap(9,6);pix.fill(QtCore.Qt.GlobalColor.transparent);p=QtGui.QPainter(pix);p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing);p.setBrush(QtGui.QColor(colour));p.setPen(QtCore.Qt.PenStyle.NoPen)
+            p.drawPolygon(QtGui.QPolygonF([QtCore.QPointF(0,5.5),QtCore.QPointF(9,5.5),QtCore.QPointF(4.5,.5)] if direction=="up" else [QtCore.QPointF(0,.5),QtCore.QPointF(9,.5),QtCore.QPointF(4.5,5.5)]));p.end();pix.save(str(path))
+        return path.as_posix()
     def navigate(self,i):
         if 0<=i<len(self.PAGES):
-            self.pages.setCurrentIndex(i);self.heading.setText(self.PAGES[i]);self.spectrum_strip.setVisible(i in (0,1));self.toolbar_live.setVisible(i==0)
+            self.pages.setCurrentIndex(i);self.heading.setText(self.PAGES[i]);self.spectrum_strip.setVisible(i in (0,1));self.toolbar_live.setVisible(i==0);self.graph_toolbar.setVisible(i in (0,1))
             if 1<=i<=3:self.analysis.setCurrentIndex(i)
             self.render_pages()
     def page(self,scroll=False):
@@ -387,6 +402,13 @@ class Dashboard(QtWidgets.QMainWindow):
     def ordered(self):
         ticked=self.selected();first=[i for i in self.grid_order if i in ticked]
         return first+[i for i in ticked if i not in first]
+    def flat_axis(self,plot,curves):
+        """A nearly constant curve (for example a channel against itself) gets a readable axis."""
+        values=np.concatenate([np.asarray(c,float)[np.isfinite(c)] for c in curves]) if curves else np.array([])
+        if not values.size or self.graphs.config(plot)["y"]["auto"] is False:return
+        lo,hi=float(values.min()),float(values.max());mid=(lo+hi)/2
+        if hi-lo<1e-6*max(abs(mid),1e-12):plot.setYRange(mid-max(abs(mid)*.1,.05),mid+max(abs(mid)*.1,.05),padding=0);plot.getViewBox().enableAutoRange(y=False)
+        else:plot.getViewBox().enableAutoRange(y=True)
     def render_pages(self):
         if not hasattr(self,"srs") or self.displayed is None:return
         self.render_random();self.render_sine();self.render_srs()
@@ -530,7 +552,7 @@ class Dashboard(QtWidgets.QMainWindow):
             if one is not None:results[i]=one
         if rc in results:
             xlabel,ylabel=results[rc][2:];self.frf.setTitle(name);self.frf.setLabel("bottom",xlabel);self.frf.setLabel("left",ylabel);self.graphs.base_labels(self.frf);self.graphs.items[self.frf]["base_title"]=name
-            self.overlay(self.frf,self.frf_line,[i for i in ids if i in results],lambda i:results[i][:2]);self.empty_items[self.frf].hide()
+            self.overlay(self.frf,self.frf_line,[i for i in ids if i in results],lambda i:results[i][:2]);self.empty_items[self.frf].hide();self.flat_axis(self.frf,[results[i][1] for i in ids if i in results])
         else:
             self.overlay(self.frf,self.frf_line,[],None);self.empty_items[self.frf].show()
         averaged=bool(self.worker) and self.worker.averages>=2
@@ -660,10 +682,17 @@ class Dashboard(QtWidgets.QMainWindow):
         for k,v in [("Damping (%)",self.damping),("Min frequency (Hz)",self.shock_lo),("Max frequency (Hz)",self.shock_hi),("Bands per octave",self.div),("Post-trigger seconds",self.duration),("Low-pass Hz (0 off)",self.shock_lp),("Band-pass lower Hz (0 off)",self.shock_hp),("Remove DC",self.shock_dc),("Remove linear trend",self.shock_trend),("SRS all channels",self.shock_all)]:sh.addRow(k,v)
         row.addWidget(self.shock_group,1);self.make_event_setup(l);l.addStretch()
         self.setup_controls=[self.host,self.port,self.reliable,self.transport,self.ns_port,self.ns_data,self.ns_ack,self.analysis,self.fft,self.overlap,self.window,self.avg,self.mode,self.reference,self.sine_lo,self.sine_hi,self.sine_band,self.sine_band_mode,self.damping,self.shock_lo,self.shock_hi,self.div,self.duration,self.shock_lp,self.shock_hp,self.shock_dc,self.shock_trend,self.shock_all]
+        for g in self.findChildren(QtWidgets.QFormLayout):
+            g.setLabelAlignment(QtCore.Qt.AlignmentFlag.AlignLeft|QtCore.Qt.AlignmentFlag.AlignVCenter);g.setFieldGrowthPolicy(QtWidgets.QFormLayout.FieldGrowthPolicy.FieldsStayAtSizeHint);g.setVerticalSpacing(8);g.setHorizontalSpacing(18)
+        for w in self.setup_controls:
+            if isinstance(w,(QtWidgets.QLineEdit,QtWidgets.QComboBox,QtWidgets.QSpinBox,QtWidgets.QDoubleSpinBox)):w.setMinimumWidth(190);w.setMaximumWidth(280)
+        for w in (self.host,self.ns_data,self.ns_ack):w.setMaximumWidth(340)
         self.mode_changed(self.analysis.currentText())
     def transport_changed(self,*args):
         ns=self.transport.currentText()=="Network Streams";running=bool(self.worker and self.worker.isRunning())
-        for w in (self.ns_port,self.ns_data,self.ns_ack):w.setVisible(ns);w.setEnabled(ns and not running)
+        form=self.host.parentWidget().layout()
+        for w in (self.ns_port,self.ns_data,self.ns_ack):form.setRowVisible(w,ns);w.setEnabled(ns and not running)
+        for w in (self.port,self.reliable):form.setRowVisible(w,not ns)
         self.port.setEnabled(not ns and not running);self.reliable.setEnabled(not ns and not running)
     def make_event_setup(self,l):
         g=QtWidgets.QGroupBox("Pre-test verification and recording");f=QtWidgets.QFormLayout(g)
@@ -691,6 +720,13 @@ class Dashboard(QtWidgets.QMainWindow):
             self.worker.capture_command("arm",dict(rows=rows,folder=self.event_folder.text(),seconds=self.event_seconds.value(),mode=self.event_mode.currentText(),channel=ch,threshold=self.event_threshold.value(),storage=self.event_storage.currentText()))
             self.arm_btn.setEnabled(False)
         except (ValueError,queue.Full) as exc:self.note.setText(str(exc))
+    def start_datalog(self):
+        """One-click recording: arm a manual capture and fire it as soon as the writer reports ARMED."""
+        if not self.worker or self.state.text()!="CONNECTED" or self.frame is None:return
+        self.event_mode.setCurrentText("Manual");self.datalog_pending=True;self.arm_event()
+        if self.arm_btn.isEnabled():self.datalog_pending=False
+    def stop_datalog(self):
+        self.datalog_pending=False;self.cancel_event()
     def fire_event(self):
         if self.worker and self.worker.capture_status[0]=="ARMED" and self.event_mode.currentText()=="Manual":
             try:self.worker.capture_command("fire")
@@ -705,6 +741,12 @@ class Dashboard(QtWidgets.QMainWindow):
         self.event_status.setText(f"{state} | {n:,}/{target:,} samples/ch | {path}")
         if self.frame is not None:
             c=self.frame[0].data.shape[0];fs=self.frame[0].fs;enabled=sum(self.config.item(i,6).checkState()==QtCore.Qt.CheckState.Checked for i in range(c));self.event_size.setText(f"{enabled} channels · {enabled*fs*4*self.event_seconds.value()/1e9:.3f} GB")
+        if self.datalog_pending and state=="ARMED":
+            self.datalog_pending=False;self.fire_event()
+        if self.datalog_pending and state not in ("ARMING","ARMED","PREVIEW") :self.datalog_pending=False
+        logging_on=state in ("CAPTURING",) or (state in ("ARMING","ARMED") and self.datalog_pending)
+        self.log_start.setVisible(connected and not active);self.log_stop.setVisible(connected and active);self.log_state.setVisible(connected and active)
+        self.log_state.setText(f"● LOGGING  {n/max(self.frame[0].fs,1) if self.frame is not None else 0:,.1f} s" if state=="CAPTURING" else ("● Starting…" if active else ""))
         self.verify_btn.setEnabled(connected);self.arm_btn.setEnabled(connected and not active);self.fire_btn.setEnabled(connected and state=="ARMED" and self.event_mode.currentText()=="Manual");self.cancel_btn.setEnabled(connected and active)
         for field in self.event_fields:field.setEnabled(not active)
         if hasattr(self,"menus"):
@@ -741,12 +783,13 @@ class Dashboard(QtWidgets.QMainWindow):
         except (OSError,ValueError) as e:self.note.setText(str(e))
     def make_diagnostics(self):
         l=self.page();g=QtWidgets.QGroupBox("Stream health");f=QtWidgets.QFormLayout(g);self.diag={}
-        for k in ("Run","Sequence","First sample","Next sample","DSP blocks","Missing samples","Invalid blocks","Display frames replaced","Observed payload rate","Current analysis"):
+        for k in ("Run","Sequence","First sample","Next sample","DSP blocks","Skipped by live analysis","Invalid blocks","Display frames replaced","Observed payload rate","Current analysis"):
             lab=QtWidgets.QLabel("—");f.addRow(k,lab);self.diag[k]=lab
+            if k.startswith("Skipped"):lab.setToolTip("Samples the live display analysis did not process because it fell behind.\nRecording to TDMS is separate; see the writer count below.");f.labelForField(lab).setToolTip(lab.toolTip())
         self.transport_health=QtWidgets.QLabel("—");self.transport_health.setWordWrap(True);f.addRow("Receive / writer / analysis",self.transport_health)
         l.addWidget(g);g=QtWidgets.QGroupBox("Simulator trigger history (latest 1,000 events)");gl=QtWidgets.QVBoxLayout(g);self.event_table=self.table_widget(["Run","Sample index","Time (s)"]);gl.addWidget(self.event_table);l.addWidget(g,1)
     def buttons(self,running):
-        self.connect_btn.setEnabled(not running);self.disconnect_btn.setEnabled(running)
+        self.connect_btn.setVisible(not running);self.disconnect_btn.setVisible(running);self.connect_btn.setEnabled(not running);self.disconnect_btn.setEnabled(running)
         for w in self.setup_controls:w.setEnabled(not running)
         self.config.setEnabled(not running);self.load_channels.setEnabled(not running);self.enable_all.setEnabled(not running);self.enable_none.setEnabled(not running)
         self.export_btn.setEnabled(self.displayed is not None);self.export_action.setEnabled(self.export_btn.isEnabled())
@@ -791,7 +834,7 @@ class Dashboard(QtWidgets.QMainWindow):
             for j in range(5):
                 item=QtWidgets.QTableWidgetItem(names[i] if j==0 else "—")
                 if j==0:
-                    item.setFlags(item.flags()|QtCore.Qt.ItemFlag.ItemIsUserCheckable);item.setCheckState(QtCore.Qt.CheckState.Checked if (i in self.saved_selection if self.saved_selection is not None else i==0) else QtCore.Qt.CheckState.Unchecked);item.setForeground(self.color(i));item.setToolTip(names[i])
+                    item.setFlags(item.flags()|QtCore.Qt.ItemFlag.ItemIsUserCheckable);item.setCheckState(QtCore.Qt.CheckState.Checked if (i in self.saved_selection if self.saved_selection is not None else i<4) else QtCore.Qt.CheckState.Unchecked);item.setForeground(self.color(i));item.setToolTip(names[i])
                 self.table.setItem(i,j,item)
         # Keep complete IDs and names accessible at smaller widths through horizontal scrolling.
         self.table.setColumnWidth(0,142) # Full channel ID; long custom names available in tooltip / resizable column.
@@ -857,7 +900,7 @@ class Dashboard(QtWidgets.QMainWindow):
             self.shock_values.setText(r.get("mode_error") or r.get("shock_note") or "Awaiting trigger — press Capture now to take a snapshot")
         self.selection_busy=True
         for i,s in enumerate(r["stats"]):
-            for j,k in enumerate(("rms","minimum","maximum","peak"),1):self.table.item(i,j).setText(f"{s[k]:.5g}")
+            for j,k in enumerate(("rms","minimum","maximum","peak"),1):self.table.item(i,j).setText(f"{s[k]:.4f}");self.table.item(i,j).setTextAlignment(QtCore.Qt.AlignmentFlag.AlignRight|QtCore.Qt.AlignmentFlag.AlignVCenter)
         self.selection_busy=False
         self.graphs.refresh_all()
     def export(self):

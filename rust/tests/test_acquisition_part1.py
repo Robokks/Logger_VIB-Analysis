@@ -56,6 +56,21 @@ class Part1(unittest.TestCase):
                 e=EventCapture(defaults(),128,102400.,tmp,seconds,"Manual",0,0)
                 self.assertEqual(e.target,seconds*102400);self.assertEqual(e.bytes_required,seconds*102400*128*4);self.assertIsNone(e.file)
                 e.cancel()
+    def test_datalog_start_stop(self):
+        app=QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        s=Server(port=0,channels=4);t=threading.Thread(target=s.serve,daemon=True);t.start();w=Dashboard();w.show()
+        try:
+            self.assertTrue(s.ready.wait(10))
+            with tempfile.TemporaryDirectory() as tmp:
+                w.event_folder.setText(tmp);w.event_storage.setCurrentText("TDMS engineering");w.event_seconds.setValue(60);w.port.setValue(s.port)
+                self.assertFalse(w.log_start.isVisibleTo(w));w.connect_btn.click()
+                self.assertTrue(wait(lambda:w.frame is not None),w.note.text());self.assertTrue(wait(lambda:w.log_start.isVisibleTo(w)))
+                w.log_start.click();self.assertTrue(wait(lambda:w.worker.capture_status[0]=="CAPTURING",10),str(w.worker.capture_status))
+                self.assertTrue(wait(lambda:w.log_stop.isVisibleTo(w) and "LOGGING" in w.log_state.text()));self.assertFalse(w.log_start.isVisibleTo(w))
+                w.stop_datalog();self.assertTrue(wait(lambda:w.worker.capture_status[0] not in ("CAPTURING","ARMED"),10));self.assertTrue(wait(lambda:w.log_start.isVisibleTo(w)))
+                self.assertTrue(any(pathlib.Path(tmp).rglob("*.tdms")),list(pathlib.Path(tmp).rglob("*")))
+        finally:
+            w.close();s.stop() if hasattr(s,"stop") else None
     def test_real_gui(self):
         app=QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
         s=Server(port=0,channels=4);t=threading.Thread(target=s.serve,daemon=True);t.start();w=Dashboard();w.show()
