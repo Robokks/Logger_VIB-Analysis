@@ -1,5 +1,5 @@
 """Windows desktop real-time vibration dashboard using TCP and actual Rust DLL."""
-import argparse,tempfile,csv,pathlib,socket,sys,threading,time
+import argparse,tempfile,ctypes as C,csv,pathlib,socket,sys,threading,time
 from contextlib import ExitStack
 import numpy as np
 from PySide6 import QtCore,QtWidgets,QtGui
@@ -127,11 +127,11 @@ class Dashboard(QtWidgets.QMainWindow):
     COLORS=["#1476b8","#da7937","#16937c","#9b60b4"]
     def __init__(self,dll=None):
         super().__init__();self.dll=dll;self.worker=None;self.frame=None;self.fault=False;self.channels=0;self.displayed=None;self.sine_history=[];self.last_sine=None;self.dark=False;self.redraw=False;self.plots=[];self.empty_items={};self.selection_busy=False;self.pools={};self.legends={};self.channel_lists=[];self.enlarge_buttons={};self.list_busy=False;self.grid_order=[];self.srs_extra=None;self.page_number=0;self.grid_plots=[];self.extra_curves={};self.cursor_manual=False;self.psd_manual=False;self.graphs=GraphManager(self);self.saved_selection=None
-        self.configure_font();self.setWindowTitle("Vibration DAS | Acquisition workstation");self.resize(1480,900);self.setMinimumSize(960,650)
+        self.configure_font();self.setWindowTitle("Vibration DAS | Acquisition workstation");self.resize(1480,900);self.setMinimumSize(800,560);self.restore_window()
         root=QtWidgets.QWidget(objectName="root");self.setCentralWidget(root);outer=QtWidgets.QVBoxLayout(root);outer.setContentsMargins(0,0,0,0);outer.setSpacing(0)
         header=QtWidgets.QFrame(objectName="header");h=QtWidgets.QHBoxLayout(header);h.setContentsMargins(16,9,16,9);h.setSpacing(10)
         mark=QtWidgets.QLabel("VA",objectName="logo");mark.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter);mark.setFixedSize(38,38);h.addWidget(mark)
-        brand=QtWidgets.QVBoxLayout();brand.setSpacing(0);brand.addWidget(QtWidgets.QLabel("VIBRATION DAS",objectName="brand"));brand.addWidget(QtWidgets.QLabel("GENERAL-PURPOSE ANALYSIS",objectName="subbrand"));h.addLayout(brand);h.addStretch()
+        brand=QtWidgets.QVBoxLayout();brand.setSpacing(0);brand.addWidget(QtWidgets.QLabel("VIBRATION DAS",objectName="brand"));self.subbrand_label=QtWidgets.QLabel("GENERAL-PURPOSE ANALYSIS",objectName="subbrand");brand.addWidget(self.subbrand_label);h.addLayout(brand);h.addStretch()
         self.state=QtWidgets.QLabel("DISCONNECTED",objectName="state");h.addWidget(self.state)
         self.theme=QtWidgets.QComboBox();self.theme.addItems(["Light","Dark"]);self.theme.setToolTip("Appearance");h.addWidget(self.theme)
         self.connect_btn=QtWidgets.QPushButton("Connect",objectName="connect");self.disconnect_btn=QtWidgets.QPushButton("Disconnect");self.log_start=QtWidgets.QPushButton("● Start datalog",objectName="logstart");self.log_stop=QtWidgets.QPushButton("■ Stop datalog",objectName="logstop");self.log_state=QtWidgets.QLabel("",objectName="logstate");self.datalog_pending=False
@@ -163,7 +163,7 @@ class Dashboard(QtWidgets.QMainWindow):
         self.pages=QtWidgets.QStackedWidget();ml.addWidget(self.pages,1)
         self.setup_controls=[];self.make_live();self.make_random();self.make_sine();self.make_shock();self.make_setup();self.make_channels();self.make_diagnostics()
         self.note=QtWidgets.QLabel("Start the simulator, then click Connect.");self.note.setWordWrap(True);self.note.setStyleSheet("padding:3px 8px;font-size:13px");self.statusBar().addWidget(self.note,1)
-        self.timer=QtCore.QTimer(self);self.timer.timeout.connect(self.tick);self.timer.start(100)
+        self.timer=QtCore.QTimer(self);self.timer.timeout.connect(self.tick);self.timer.start(50)
         self.nav.currentChanged.connect(self.navigate);self.navigate(0);self.buttons(False)
         self.theme.currentTextChanged.connect(self.apply_theme);self.apply_range.clicked.connect(self.range_changed);self.db.toggled.connect(self.range_changed);self.logfreq.toggled.connect(self.range_changed)
         self.range_low.editingFinished.connect(self.range_changed);self.range_high.editingFinished.connect(self.range_changed)
@@ -238,8 +238,26 @@ class Dashboard(QtWidgets.QMainWindow):
             pix=QtGui.QPixmap(9,6);pix.fill(QtCore.Qt.GlobalColor.transparent);p=QtGui.QPainter(pix);p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing);p.setBrush(QtGui.QColor(colour));p.setPen(QtCore.Qt.PenStyle.NoPen)
             p.drawPolygon(QtGui.QPolygonF([QtCore.QPointF(0,5.5),QtCore.QPointF(9,5.5),QtCore.QPointF(4.5,.5)] if direction=="up" else [QtCore.QPointF(0,.5),QtCore.QPointF(9,.5),QtCore.QPointF(4.5,5.5)]));p.end();pix.save(str(path))
         return path.as_posix()
+    def restore_window(self):
+        """Reopen at the last size and position, if they still fit on a screen."""
+        try:
+            g=QtCore.QSettings("Dynaspede","VibrationDAS").value("geometry")
+            if g is not None:self.restoreGeometry(g)
+        except Exception:pass
+    def resizeEvent(self,event):
+        super().resizeEvent(event);narrow=self.width()<1150
+        for w in (getattr(self,"subbrand_label",None),):
+            if w is not None:w.setVisible(not narrow)
+        if hasattr(self,"nav"):self.nav.setIconSize(QtCore.QSize(0,0) if self.width()<1000 else QtCore.QSize(16,16))
+    def fade_in(self,widget):
+        """Short fade when a page opens. The effect is removed afterwards so graphs paint at full speed."""
+        if self.width()<=0 or getattr(self,"no_animation",False):return
+        fx=QtWidgets.QGraphicsOpacityEffect(widget);fx.setOpacity(0.);widget.setGraphicsEffect(fx)
+        a=QtCore.QPropertyAnimation(fx,b"opacity",widget);a.setDuration(140);a.setStartValue(0.);a.setEndValue(1.);a.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
+        a.finished.connect(lambda w=widget:w.setGraphicsEffect(None));a.start(QtCore.QAbstractAnimation.DeletionPolicy.DeleteWhenStopped);self.page_fade=a
     def navigate(self,i):
         if 0<=i<len(self.PAGES):
+            if self.pages.currentIndex()!=i and self.isVisible():self.fade_in(self.pages)
             self.pages.setCurrentIndex(i);self.heading.setText(self.PAGES[i]);self.spectrum_strip.setVisible(i in (0,1));self.toolbar_live.setVisible(i==0);self.graph_toolbar.setVisible(i in (0,1))
             if 1<=i<=3:self.analysis.setCurrentIndex(i)
             self.render_pages()
@@ -916,13 +934,27 @@ class Dashboard(QtWidgets.QMainWindow):
                 for hz,a,p in zip(r["frequency"],r["amplitude"][c],r["psd"][c]):writer.writerow([f.run,f.first,r["info"].window_first,c+1,hz,a,p,self.units[c]])
         except OSError as e:self.note.setText(str(e))
     def closeEvent(self,event):
+        QtCore.QSettings("Dynaspede","VibrationDAS").setValue("geometry",self.saveGeometry())
         if self.worker and self.worker.isRunning():
             self.worker.stop()
             if not self.worker.wait(7000):event.ignore();self.note.setText("Receiver stopping; close again.");return
         from run_review import RunReview
         for dialog in self.findChildren(RunReview):dialog.close()
         event.accept()
+def app_icon():
+    """Application icon drawn in code, so the window and taskbar show the product mark and not a Python icon."""
+    icon=QtGui.QIcon()
+    for n in (16,24,32,48,64,128,256):
+        pix=QtGui.QPixmap(n,n);pix.fill(QtCore.Qt.GlobalColor.transparent);q=QtGui.QPainter(pix);q.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        q.setBrush(QtGui.QColor("#1769d2"));q.setPen(QtCore.Qt.PenStyle.NoPen);q.drawRoundedRect(QtCore.QRectF(0,0,n,n),n*.22,n*.22)
+        path=QtGui.QPainterPath();path.moveTo(n*.12,n*.55)
+        for k in range(1,9):path.lineTo(n*(.12+.76*k/8),n*(.5+(.28 if k%2 else -.28)*(1 if k<7 else .4)))
+        pen=QtGui.QPen(QtGui.QColor("white"),max(1.2,n*.075));pen.setCapStyle(QtCore.Qt.PenCapStyle.RoundCap);pen.setJoinStyle(QtCore.Qt.PenJoinStyle.RoundJoin);q.setPen(pen);q.setBrush(QtCore.Qt.BrushStyle.NoBrush);q.drawPath(path);q.end();icon.addPixmap(pix)
+    return icon
 def main():
     p=argparse.ArgumentParser();p.add_argument("--dll");p.add_argument("--host",default="127.0.0.1");p.add_argument("--port",type=int,default=5501);a=p.parse_args()
-    app=QtWidgets.QApplication(sys.argv[:1]);pg.setConfigOptions(antialias=False);win=Dashboard(a.dll);win.host.setText(a.host);win.port.setValue(a.port);win.show();return app.exec()
+    if sys.platform=="win32":
+        try:C.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Dynaspede.VibrationDAS.1")
+        except Exception:pass
+    app=QtWidgets.QApplication(sys.argv[:1]);app.setApplicationName("Vibration DAS");app.setApplicationDisplayName("Vibration DAS");app.setOrganizationName("Dynaspede");app.setStyle("Fusion");app.setWindowIcon(app_icon());pg.setConfigOptions(antialias=False);win=Dashboard(a.dll);win.setWindowIcon(app.windowIcon());win.host.setText(a.host);win.port.setValue(a.port);win.show();return app.exec()
 if __name__=="__main__":sys.exit(main())
