@@ -71,6 +71,16 @@ class Part1(unittest.TestCase):
                 self.assertTrue(any(pathlib.Path(tmp).rglob("*.tdms")),list(pathlib.Path(tmp).rglob("*")))
         finally:
             w.close();s.stop() if hasattr(s,"stop") else None
+    def test_enable_disable_options(self):
+        app=QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        s=Server(port=0,channels=8);t=threading.Thread(target=s.serve,daemon=True);t.start();w=Dashboard();w.show()
+        try:
+            self.assertTrue(s.ready.wait(10));w.port.setValue(s.port);w.connect_btn.click();self.assertTrue(wait(lambda:w.frame is not None))
+            w.quick_select(4);self.assertEqual(w.selected(),[0,2,4,6]);w.quick_select(1);self.assertEqual(w.selected(),[0,1,2,3])
+            from display_workbench import Waterfall
+            wf=Waterfall(w);wf.show();wf.pick.setCurrentIndex(3);self.assertTrue(wait(lambda:"CH003" in wf.label.text()));wf.enabled.setChecked(False);n=len(wf.rows);time.sleep(.6);app.processEvents();self.assertEqual(n,len(wf.rows));wf.close()
+        finally:
+            w.close()
     def test_real_gui(self):
         app=QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
         s=Server(port=0,channels=4);t=threading.Thread(target=s.serve,daemon=True);t.start();w=Dashboard();w.show()

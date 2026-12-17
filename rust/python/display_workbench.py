@@ -214,11 +214,17 @@ class PlotReview(QtWidgets.QDialog):
 class Waterfall(QtWidgets.QDialog):
     def __init__(self,owner):
         super().__init__(owner);self.owner=owner;self.setWindowTitle("Live FFT waterfall");self.resize(900,580);self.rows=[];self.key=None;self.last=None
-        l=QtWidgets.QVBoxLayout(self);self.label=QtWidgets.QLabel("Waiting for FFT");l.addWidget(self.label);self.image=pg.ImageView();l.addWidget(self.image)
+        l=QtWidgets.QVBoxLayout(self);bar=QtWidgets.QHBoxLayout();self.enabled=QtWidgets.QCheckBox("Enabled");self.enabled.setChecked(True);self.enabled.setToolTip("Untick to pause the waterfall and keep the current picture")
+        self.pick=QtWidgets.QComboBox();self.pick.addItem("Follow main window channel",-1)
+        for i in range(owner.table.rowCount()):self.pick.addItem(f"CH{i+1:03d}",i)
+        clear=QtWidgets.QPushButton("Clear");clear.clicked.connect(self.clear);bar.addWidget(self.enabled);bar.addWidget(QtWidgets.QLabel("Channel"));bar.addWidget(self.pick,1);bar.addWidget(clear);l.addLayout(bar)
+        self.label=QtWidgets.QLabel("Waiting for FFT");l.addWidget(self.label);self.image=pg.ImageView();l.addWidget(self.image)
         self.timer=QtCore.QTimer(self);self.timer.timeout.connect(self.tick);self.timer.start(200)
+    def clear(self):
+        self.rows=[];self.last=None
     def tick(self):
-        if not self.isVisible() or self.owner.displayed is None:return
-        f,r,*_=self.owner.displayed;c=self.owner.channel.currentIndex();a=r["amplitude"]
+        if not self.isVisible() or self.owner.displayed is None or not self.enabled.isChecked():return
+        f,r,*_=self.owner.displayed;c=self.pick.currentData();c=self.owner.channel.currentIndex() if c in (None,-1) else c;a=r["amplitude"]
         if a is None or not 0<=c<len(a):return
         key=(f.run,c,len(r["frequency"]),f.fs)
         if key!=self.key:self.rows=[];self.key=key;self.last=None

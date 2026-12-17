@@ -137,7 +137,7 @@ class Dashboard(QtWidgets.QMainWindow):
         self.connect_btn=QtWidgets.QPushButton("Connect",objectName="connect");self.disconnect_btn=QtWidgets.QPushButton("Disconnect");self.log_start=QtWidgets.QPushButton("● Start datalog",objectName="logstart");self.log_stop=QtWidgets.QPushButton("■ Stop datalog",objectName="logstop");self.log_state=QtWidgets.QLabel("",objectName="logstate");self.datalog_pending=False
         self.log_start.setToolTip("Record all enabled channels to TDMS now, using the folder, format and duration in Acquisition setup");self.log_stop.setToolTip("Stop recording and close the TDMS file")
         h.insertWidget(h.indexOf(self.state),self.log_state);h.insertWidget(h.indexOf(self.state),self.log_start);h.insertWidget(h.indexOf(self.state),self.log_stop)
-        self.log_start.clicked.connect(self.start_datalog);self.log_stop.clicked.connect(self.stop_datalog);h.addWidget(self.connect_btn);h.addWidget(self.disconnect_btn);outer.addWidget(header)
+        self.log_channels=QtWidgets.QPushButton("Channels…",objectName="logchannels");self.log_channels.setToolTip("Enable or disable the channels that the datalog records");h.insertWidget(h.indexOf(self.log_start),self.log_channels);self.log_channels.clicked.connect(self.recording_channels);self.log_start.clicked.connect(self.start_datalog);self.log_stop.clicked.connect(self.stop_datalog);h.addWidget(self.connect_btn);h.addWidget(self.disconnect_btn);outer.addWidget(header)
         self.connect_btn.clicked.connect(self.connect_source);self.disconnect_btn.clicked.connect(self.disconnect_source)
         self.nav=QtWidgets.QTabBar(objectName="nav");self.nav.setExpanding(False);self.nav.setUsesScrollButtons(True);self.nav.setIconSize(QtCore.QSize(16,16))
         for title,symbol in zip(self.PAGES,("wave","spectrum","sine","shock","settings","channels","health")):self.nav.addTab(self.nav_icon(symbol),title)
@@ -302,7 +302,7 @@ class Dashboard(QtWidgets.QMainWindow):
         pl.addWidget(self.wave,1);pl.addWidget(self.spec,1);self.view_stack.addWidget(overlay_page)
         scroll=QtWidgets.QScrollArea(objectName="gridScroll");self.grid_scroll=scroll;scroll.viewport().setObjectName("gridViewport");scroll.setWidgetResizable(True);self.grid_widget=QtWidgets.QWidget(objectName="gridSurface");self.grid_layout=QtWidgets.QGridLayout(self.grid_widget);self.grid_layout.setContentsMargins(0,0,0,0);self.grid_layout.setSpacing(8);scroll.setWidget(self.grid_widget);self.view_stack.addWidget(scroll)
         g=QtWidgets.QGroupBox("Channels / colour legend");gl=QtWidgets.QVBoxLayout(g);self.search=QtWidgets.QLineEdit();self.search.setPlaceholderText("Search channel or name");gl.addWidget(self.search)
-        row=QtWidgets.QHBoxLayout();self.all_btn=QtWidgets.QPushButton("Select all");self.none_btn=QtWidgets.QPushButton("None");row.addWidget(self.all_btn);row.addWidget(self.none_btn);gl.addLayout(row)
+        row=QtWidgets.QHBoxLayout();self.all_btn=QtWidgets.QPushButton("Select all");self.none_btn=QtWidgets.QPushButton("None");row.addWidget(self.all_btn);row.addWidget(self.none_btn);self.quick=QtWidgets.QComboBox();self.quick.addItems(["Quick…","First 4","First 8","First 16","Odd","Even"]);self.quick.setToolTip("Show a group of channels on the live graphs");self.quick.activated.connect(self.quick_select);row.addWidget(self.quick);gl.addLayout(row)
         self.table=self.table_widget(["Channel","RMS","Min","Max","Peak"],ChannelTableSource);drag_source(self.table);self.table.setToolTip("Tick, or drag onto a graph");self.table.setTextElideMode(QtCore.Qt.TextElideMode.ElideNone);self.table.setWordWrap(False);self.table.setHorizontalScrollMode(QtWidgets.QAbstractItemView.ScrollMode.ScrollPerPixel)
         hdr=self.table.horizontalHeader();hdr.setMinimumSectionSize(58);hdr.setSectionResizeMode(0,QtWidgets.QHeaderView.ResizeMode.Interactive);self.table.setColumnWidth(0,142)
         for j in range(1,5):hdr.setSectionResizeMode(j,QtWidgets.QHeaderView.ResizeMode.Stretch)
@@ -434,6 +434,32 @@ class Dashboard(QtWidgets.QMainWindow):
         return [i for i in range(self.table.rowCount()) if self.table.item(i,0) is not None and self.table.item(i,0).checkState()==QtCore.Qt.CheckState.Checked]
     def color(self,i):
         return QtGui.QColor.fromHsv((i*137+207)%360,190 if self.dark else 205,245 if self.dark else 185)
+    def quick_select(self,i):
+        n=self.table.rowCount();rule={1:lambda k:k<4,2:lambda k:k<8,3:lambda k:k<16,4:lambda k:k%2==0,5:lambda k:k%2==1}.get(i)
+        if rule is None:return
+        self.selection_busy=True
+        for k in range(n):self.table.item(k,0).setCheckState(QtCore.Qt.CheckState.Checked if rule(k) else QtCore.Qt.CheckState.Unchecked)
+        self.selection_busy=False;self.selection_changed();self.quick.setCurrentIndex(0)
+    def recording_channels(self):
+        """Quick enable / disable of the channels that the datalog records (same flag as Enable in Channel setup)."""
+        rows=self.table.rowCount()
+        if not rows:return
+        d=QtWidgets.QDialog(self);d.setWindowTitle("Datalog channels");d.resize(380,560);l=QtWidgets.QVBoxLayout(d)
+        l.addWidget(QtWidgets.QLabel("Tick the channels to record to TDMS. Untick to disable them."))
+        find=QtWidgets.QLineEdit();find.setPlaceholderText("Search channel or name");l.addWidget(find)
+        lst=QtWidgets.QListWidget();l.addWidget(lst)
+        for i in range(rows):
+            it=QtWidgets.QListWidgetItem(f"CH{i+1:03d}  {self.config.item(i,1).text() if self.config.item(i,1) else ''}".strip());it.setFlags(it.flags()|QtCore.Qt.ItemFlag.ItemIsUserCheckable);it.setCheckState(self.config.item(i,6).checkState());lst.addItem(it)
+        find.textChanged.connect(lambda t:[lst.item(i).setHidden(t.lower() not in lst.item(i).text().lower()) for i in range(rows)])
+        b=QtWidgets.QHBoxLayout()
+        for text,state in (("Enable all",QtCore.Qt.CheckState.Checked),("Disable all",QtCore.Qt.CheckState.Unchecked)):
+            x=QtWidgets.QPushButton(text);x.clicked.connect(lambda _=False,st=state:[lst.item(i).setCheckState(st) for i in range(rows) if not lst.item(i).isHidden()]);b.addWidget(x)
+        l.addLayout(b);bb=QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Ok|QtWidgets.QDialogButtonBox.StandardButton.Cancel);bb.accepted.connect(d.accept);bb.rejected.connect(d.reject);l.addWidget(bb)
+        if d.exec()!=QtWidgets.QDialog.DialogCode.Accepted:return
+        if not any(lst.item(i).checkState()==QtCore.Qt.CheckState.Checked for i in range(rows)):
+            QtWidgets.QMessageBox.warning(self,"Datalog channels","At least one channel must stay enabled.");return
+        for i in range(rows):self.config.item(i,6).setCheckState(lst.item(i).checkState())
+        self.note.setText(f"{sum(lst.item(i).checkState()==QtCore.Qt.CheckState.Checked for i in range(rows))} channels enabled for the datalog")
     def set_all(self,yes):
         self.selection_busy=True
         for i in range(self.table.rowCount()):self.table.item(i,0).setCheckState(QtCore.Qt.CheckState.Checked if yes else QtCore.Qt.CheckState.Unchecked)
@@ -774,7 +800,7 @@ class Dashboard(QtWidgets.QMainWindow):
             self.datalog_pending=False;self.fire_event()
         if self.datalog_pending and state not in ("ARMING","ARMED","PREVIEW") :self.datalog_pending=False
         logging_on=state in ("CAPTURING",) or (state in ("ARMING","ARMED") and self.datalog_pending)
-        self.log_start.setVisible(connected and not active);self.log_stop.setVisible(connected and active);self.log_state.setVisible(connected and (active or state=="FAULT"))
+        self.log_start.setVisible(connected and not active);self.log_channels.setVisible(connected and not active);self.log_stop.setVisible(connected and active);self.log_state.setVisible(connected and (active or state=="FAULT"))
         self.log_state.setText(f"● LOGGING  {n/max(self.frame[0].fs,1) if self.frame is not None else 0:,.1f} s" if state=="CAPTURING" else ("● Starting…" if active else ("● "+(path or "Datalog failed")[:60] if state=="FAULT" else "")))
         self.verify_btn.setEnabled(connected);self.arm_btn.setEnabled(connected and not active);self.fire_btn.setEnabled(connected and state=="ARMED" and self.event_mode.currentText()=="Manual");self.cancel_btn.setEnabled(connected and active)
         for field in self.event_fields:field.setEnabled(not active)
