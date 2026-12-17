@@ -316,6 +316,10 @@ class Dashboard(QtWidgets.QMainWindow):
         self.filter_spec=live_filter.Spec();self.filter_dialog=None;self._fsos_key=None;self._fsos=None;self._gain_cache={};self._wave_cache={}
         self.filter_btn=QtWidgets.QPushButton("Filter: Off");self.filter_btn.setToolTip("Filter the graphs (display only)");self.filter_btn.clicked.connect(self.open_filter)
         bar.addWidget(self.filter_btn)
+        self.hover_preview=QtWidgets.QCheckBox("Hover preview");self.hover_preview.setToolTip("Rest the pointer on a graph to see that channel's waveform and FFT")
+        self.hover_popup=None;self.hover_pending=None;self.hover_timer=QtCore.QTimer(self);self.hover_timer.setSingleShot(True);self.hover_timer.setInterval(250);self.hover_timer.timeout.connect(self.hover_show)
+        self.hover_preview.toggled.connect(lambda on:None if on else self.hover_close())
+        bar.addWidget(self.hover_preview)
         sp=QtWidgets.QSplitter();self.live_splitter=sp;sp.setChildrenCollapsible(False);sp.setHandleWidth(7);l.addWidget(sp,1);self.view_stack=QtWidgets.QStackedWidget();self.view_stack.setMinimumWidth(260);sp.addWidget(self.view_stack)
         overlay_page=QtWidgets.QWidget();pl=QtWidgets.QVBoxLayout(overlay_page);pl.setContentsMargins(0,0,0,0);pl.setSpacing(8)
         self.wave,self.wave_line=self.plot("Time waveform","Amplitude","Time (ms)",self.COLORS[0]);self.spec,self.spec_line=self.plot("FFT peak amplitude","Amplitude","Frequency (Hz)",self.COLORS[2])
@@ -431,6 +435,7 @@ class Dashboard(QtWidgets.QMainWindow):
         if plot is not None and hasattr(self,"motion"):
             if kind==QtCore.QEvent.Type.MouseMove and e.buttons()==QtCore.Qt.MouseButton.NoButton:self.motion.hover(plot,e.position().toPoint())
             elif kind in (QtCore.QEvent.Type.Leave,QtCore.QEvent.Type.MouseButtonPress):self.motion.hide_hover(plot)
+            self.hover_event(plot,kind,e)
         big=getattr(self,"enlarge_buttons",{}).get(obj)
         if big is not None:
             if kind==QtCore.QEvent.Type.Enter:big.adjustSize();big.move(obj.width()-big.width()-8,6);big.show();big.raise_()
@@ -442,6 +447,29 @@ class Dashboard(QtWidgets.QMainWindow):
                 self.drop_channels(next((p for p in self.plots if p.viewport() is obj),None),ids)
             return True
         return super().eventFilter(obj,e)
+    def hover_event(self,plot,kind,e):
+        """Hover preview: after the pointer rests on a graph, show that channel's waveform and FFT; close when it leaves."""
+        if not hasattr(self,"hover_preview"):return
+        if kind==QtCore.QEvent.Type.MouseMove and e.buttons()==QtCore.Qt.MouseButton.NoButton:
+            if not self.hover_preview.isChecked() or self.displayed is None:return
+            found=self.motion.nearest(plot,e.position().toPoint());channel=None if found is None else self.motion.channel_of(found[0])
+            if channel is None:self.hover_close();return
+            pos=e.globalPosition().toPoint()
+            if self.hover_popup is not None and self.hover_popup.isVisible():
+                if channel!=self.hover_popup.channel:self.hover_popup.channel=channel;self.hover_popup.refresh()
+                self.hover_popup.place(pos)
+            else:self.hover_pending=(channel,pos);self.hover_timer.start()
+        elif kind in (QtCore.QEvent.Type.Leave,QtCore.QEvent.Type.MouseButtonPress):self.hover_close()
+    def hover_show(self):
+        if self.hover_pending is None or not self.hover_preview.isChecked():return
+        channel,pos=self.hover_pending
+        if self.hover_popup is None:
+            from hover_popup import HoverPopup
+            self.hover_popup=HoverPopup(self)
+        self.hover_popup.show_for(channel,pos)
+    def hover_close(self):
+        self.hover_timer.stop();self.hover_pending=None
+        if self.hover_popup is not None:self.hover_popup.close_now()
     def drop_channels(self,plot,ids):
         """Add dropped channels to the graphs; on a grid tile they replace what the tile shows."""
         ids=[i for i in ids if 0<=i<self.table.rowCount()]
@@ -567,6 +595,15 @@ class Dashboard(QtWidgets.QMainWindow):
         from acceleration_units import graph_scale
         if not 0<=i<len(self.units):return None
         return graph_scale(self.units[i],self.raw_accel.currentText(),self.graph_units.currentIndex(),kind,self.db.isChecked())
+    def display_values(self,channel,x,y,spectrum=False,power=False):
+        """(values, is a dB level) as shown on the graphs: channel filter and graph units applied, source data untouched."""
+        y=np.asarray(y)
+        if spectrum:
+            g=self.filter_gain(x,power,channel)
+            if g is not None and len(g)==len(y):y=y*g
+        s=self.graph_scale(channel,"psd" if power else "amp" if spectrum else "time")
+        if s is None:return y,False
+        return y*s[0],bool(s[1] and spectrum)
     def unit_label(self,i,kind):
         s=self.graph_scale(i,kind)
         if s is not None:label=s[2]
@@ -756,6 +793,7 @@ class Dashboard(QtWidgets.QMainWindow):
         else:self.cursor_value.setText("—")
         self.smooth_live_y()
         self.graphs.refresh_all()
+        if self.hover_popup is not None and self.hover_popup.isVisible():self.hover_popup.refresh()
     def smooth_live_y(self):
         """Calm Y auto-range on the live plots (grows at once, relaxes slowly); the user's own zoom is left alone."""
         base=(self.graph_units.currentIndex(),self.raw_accel.currentIndex(),self.filter_spec,self.db.isChecked(),self.layout_mode.currentText(),self.grid_domain.currentText())
@@ -1153,7 +1191,7 @@ class Dashboard(QtWidgets.QMainWindow):
         self.pools.clear();self.legends.clear();self.srs_extra=None
         for p in self.plots:
             if p.plotItem.legend is not None and p is not self.srs:p.plotItem.legend.clear();p.plotItem.legend.setVisible(False)
-        self.graphs.clear_data()
+        self.graphs.clear_data();self.hover_close()
         for p,line in self.grid_plots:line.setData([],[])
         for item in self.empty_items.values():item.show()
         self.cursor_manual=False;self.psd_manual=False
@@ -1184,7 +1222,7 @@ class Dashboard(QtWidgets.QMainWindow):
         self.metrics["Channels"].setText(str(c));self.metrics["Sample rate"].setText(f"{fs/1000:g} kHz");self.status_details.setText(f"{c} ch · {fs/1000:g} kHz");self.metrics["Input rate"].setText(f"{c*fs*4/1e6:.2f} MB/s");self.set_state("CONNECTED");self.note.setText(f"{self.transport.currentText()} • {b} samples/channel per block • {self.analysis.currentText()}")
     def error(self,msg):self.fault=True;self.set_state("FAULT / STALE");self.note.setText(msg)
     def ended(self):
-        self.buttons(False)
+        self.hover_close();self.buttons(False)
         if not self.fault:self.set_state("DISCONNECTED / STALE");self.note.setText("Disconnected; displayed data is stale.")
     def disconnect_source(self):
         if self.worker:self.worker.stop()

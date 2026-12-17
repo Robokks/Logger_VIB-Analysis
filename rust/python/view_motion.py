@@ -88,26 +88,14 @@ class ViewMotion:
         p.setYRange(new[0], new[1], padding=0)
 
     # ---- hover read-out ----
-    def hover(self, p, pos):
-        s = self._s(p)
-        if "hover" not in s:
-            line = pg.InfiniteLine(angle=90, movable=False, pen=pg.mkPen((100, 116, 139, 150), width=1, style=QtCore.Qt.PenStyle.DotLine))
-            text = pg.TextItem("", anchor=(0, 0), color="#64748b", fill=pg.mkBrush(255, 255, 255, 190) if not self.owner.dark else pg.mkBrush(25, 39, 57, 200))
-            line.setZValue(50)
-            text.setZValue(60)
-            p.addItem(line, ignoreBounds=True)
-            p.addItem(text, ignoreBounds=True)
-            s["hover"] = (line, text)
-        line, text = s["hover"]
+    def nearest(self, p, pos):
+        """The curve closest to the pointer: (record, x, y, number of curves, view point), or None."""
         curves = [(l, r) for l, r in self.owner.graphs.items.get(p, {}).get("curves", {}).items()
                   if l.isVisible() and l.xData is not None and len(l.xData)]
         if not curves:
-            self.hide_hover(p)
-            return
-        vb = p.plotItem.vb
-        point = vb.mapSceneToView(p.mapToScene(pos))
-        logx = p.plotItem.ctrl.logXCheck.isChecked()
-        x = 10**point.x() if logx else point.x()
+            return None
+        point = p.plotItem.vb.mapSceneToView(p.mapToScene(pos))
+        x = 10**point.x() if p.plotItem.ctrl.logXCheck.isChecked() else point.x()
         best = None
         for _, r in curves:
             xs, ys = r["x"], r["y"]
@@ -122,13 +110,35 @@ class ViewMotion:
             distance = abs(value - point.y())
             if best is None or distance < best[0]:
                 best = (distance, r, float(xs[k]), value)
-        if best is None:
+        return None if best is None else (best[1], best[2], best[3], len(curves), point)
+
+    @staticmethod
+    def channel_of(record):
+        """Zero-based channel index of a curve record keyed "CH001", else None."""
+        key = record.get("key", "")
+        return int(key[2:]) - 1 if key.startswith("CH") and key[2:].isdigit() else None
+
+    def hover(self, p, pos):
+        s = self._s(p)
+        if "hover" not in s:
+            line = pg.InfiniteLine(angle=90, movable=False, pen=pg.mkPen((100, 116, 139, 150), width=1, style=QtCore.Qt.PenStyle.DotLine))
+            text = pg.TextItem("", anchor=(0, 0), color="#64748b", fill=pg.mkBrush(255, 255, 255, 190) if not self.owner.dark else pg.mkBrush(25, 39, 57, 200))
+            line.setZValue(50)
+            text.setZValue(60)
+            p.addItem(line, ignoreBounds=True)
+            p.addItem(text, ignoreBounds=True)
+            s["hover"] = (line, text)
+        line, text = s["hover"]
+        found = self.nearest(p, pos)
+        if found is None:
             self.hide_hover(p)
             return
-        _, r, bx, by = best
+        r, bx, by, count, _ = found
+        vb = p.plotItem.vb
+        logx = p.plotItem.ctrl.logXCheck.isChecked()
         axis_x = p.getAxis("bottom").labelText or "x"
         axis_y = p.getAxis("left").labelText or "y"
-        who = f"{r['key']}  " if len(curves) > 1 else ""
+        who = f"{r['key']}  " if count > 1 else ""
         unit_x = axis_x[axis_x.find("(")+1:axis_x.rfind(")")] if "(" in axis_x and ")" in axis_x else axis_x
         text.setPlainText(f"{who}{bx:,.5g} {unit_x}\n{by:.5g} {axis_y}")
         line.setValue(np.log10(max(bx, 1e-30)) if logx else bx)

@@ -98,14 +98,7 @@ class GraphManager(QtCore.QObject):
         z=self.items[p];prior=z["curves"].get(line);dynamic=z.get("dynamic") or z["key"].startswith("Grid ") or p in (self.owner.wave,self.owner.spec)
         base=line.opts.get("pen") if prior is None or dynamic else prior["base_pen"]
         y=np.asarray(y);level=False
-        if channel is not None and spectrum:
-            # Display-only channel filter: apply its magnitude response to the analysed spectrum.
-            g=self.owner.filter_gain(x,power,channel)
-            if g is not None and len(g)==len(y):y=y*g
-        if channel is not None:
-            # Display-only acceleration unit conversion; the source data are never modified.
-            converted=self.owner.graph_scale(channel,"psd" if power else "amp" if spectrum else "time")
-            if converted is not None:y=y*converted[0];level=converted[1] and spectrum
+        if channel is not None:y,level=self.owner.display_values(channel,x,y,spectrum,power)   # filter and units, display only
         z["curves"][line]={"x":np.asarray(x),"y":y,"key":key,"name":name or key,"spectrum":spectrum,"power":power,"kw":kw,"base_pen":base,"level":level}
         self.draw(p,line,z["curves"][line])
     def draw(self,p,line,r):
