@@ -126,7 +126,7 @@ class Dashboard(QtWidgets.QMainWindow):
     PAGES=["Live monitor","Random / FRF","Swept sine","Transient / SRS","Acquisition setup","Channel setup","Diagnostics"]
     COLORS=["#1476b8","#da7937","#16937c","#9b60b4"]
     def __init__(self,dll=None):
-        super().__init__();self.dll=dll;self.worker=None;self.frame=None;self.fault=False;self.channels=0;self.displayed=None;self.sine_history=[];self.last_sine=None;self.dark=False;self.redraw=False;self.plots=[];self.empty_items={};self.selection_busy=False;self.pools={};self.legends={};self.channel_lists=[];self.enlarge_buttons={};self.list_busy=False;self.grid_order=[];self.srs_extra=None;self.page_number=0;self.grid_plots=[];self.extra_curves={};self.cursor_manual=False;self.psd_manual=False;self.graphs=GraphManager(self);self.saved_selection=None
+        super().__init__();self.dll=dll;self.worker=None;self.frame=None;self.fault=False;self.channels=0;self.displayed=None;self.sine_history=[];self.last_sine=None;self.dark=False;self.redraw=False;self.last_render=0.;self.render_period=.2;self.plots=[];self.empty_items={};self.selection_busy=False;self.pools={};self.legends={};self.channel_lists=[];self.enlarge_buttons={};self.list_busy=False;self.grid_order=[];self.srs_extra=None;self.page_number=0;self.grid_plots=[];self.extra_curves={};self.cursor_manual=False;self.psd_manual=False;self.graphs=GraphManager(self);self.saved_selection=None
         self.configure_font();self.setWindowTitle("Vibration DAS | Acquisition workstation");self.resize(1480,900);self.setMinimumSize(800,560);self.restore_window()
         root=QtWidgets.QWidget(objectName="root");self.setCentralWidget(root);outer=QtWidgets.QVBoxLayout(root);outer.setContentsMargins(0,0,0,0);outer.setSpacing(0)
         header=QtWidgets.QFrame(objectName="header");h=QtWidgets.QHBoxLayout(header);h.setContentsMargins(16,9,16,9);h.setSpacing(10)
@@ -260,7 +260,7 @@ class Dashboard(QtWidgets.QMainWindow):
             if self.pages.currentIndex()!=i and self.isVisible():self.fade_in(self.pages)
             self.pages.setCurrentIndex(i);self.heading.setText(self.PAGES[i]);self.spectrum_strip.setVisible(i in (0,1));self.toolbar_live.setVisible(i==0);self.graph_toolbar.setVisible(i in (0,1))
             if 1<=i<=3:self.analysis.setCurrentIndex(i)
-            self.render_pages()
+            self.redraw=True;self.render_pages()
     def page(self,scroll=False):
         p=QtWidgets.QWidget();l=QtWidgets.QVBoxLayout(p);l.setContentsMargins(0,2,0,0);l.setSpacing(8)
         if scroll:
@@ -429,7 +429,11 @@ class Dashboard(QtWidgets.QMainWindow):
         else:plot.getViewBox().enableAutoRange(y=True)
     def render_pages(self):
         if not hasattr(self,"srs") or self.displayed is None:return
-        self.render_random();self.render_sine();self.render_srs()
+        page=self.pages.currentIndex()
+        if page==0:self.render_live()
+        elif page==1:self.render_random()
+        elif page==2:self.render_sine()
+        elif page==3:self.render_srs()
     def selected(self):
         return [i for i in range(self.table.rowCount()) if self.table.item(i,0) is not None and self.table.item(i,0).checkState()==QtCore.Qt.CheckState.Checked]
     def color(self,i):
@@ -469,7 +473,7 @@ class Dashboard(QtWidgets.QMainWindow):
         if args and isinstance(args[0],QtWidgets.QTableWidgetItem) and args[0].column()!=0:return
         self.page_number=0
         if self.worker:self.worker.plot_channels=tuple(self.selected())
-        self.update_page_controls();self.render_live();self.render_pages()
+        self.update_page_controls();self.render_pages()
     def focus_changed(self,*args):
         self.cursor_manual=False;self.render_live()
     def update_page_controls(self):
@@ -561,7 +565,6 @@ class Dashboard(QtWidgets.QMainWindow):
                     else:line.setData([],[]);self.graphs.forget(p,line)
                 else:
                     p.setLogMode(x=False,y=False);p.enableAutoRange(axis="x");tx,y=self.reduce_display(t,f.data[i]);self.graphs.data(p,line,tx,y,f"CH{i+1:03d}",self.names[i])
-        self.graphs.refresh_all()
         if self.cursor.isChecked() and a is not None and c>=0:
             if not self.cursor_manual:
                 log=self.spec.plotItem.ctrl.logXCheck.isChecked();lo,hi=self.spec.viewRange()[0];lo,hi=(10**lo,10**hi) if log else (lo,hi);mask=np.flatnonzero((hz>=lo)&(hz<=hi))
@@ -710,8 +713,8 @@ class Dashboard(QtWidgets.QMainWindow):
         s.setValue(value);return s
     def make_setup(self):
         l=self.page(scroll=True);g=QtWidgets.QGroupBox("Source connection");form=QtWidgets.QFormLayout(g);self.host=QtWidgets.QLineEdit("127.0.0.1");self.port=self.spin(1,65535,5501);self.reliable=QtWidgets.QCheckBox("Acknowledged TCP replay (matching sender required)")
-        self.transport=QtWidgets.QComboBox();self.transport.addItems(["TCP VIB1","Network Streams"]);self.ns_port=self.spin(0,65535,0);self.ns_data=QtWidgets.QLineEdit("data/writer");self.ns_ack=QtWidgets.QLineEdit("ack/reader")
-        form.addRow("Transport",self.transport);form.addRow("Source IP",self.host);form.addRow("TCP port",self.port);form.addRow("Reliable TCP",self.reliable);form.addRow("NS port (0=locator)",self.ns_port);form.addRow("NS waveform writer URL",self.ns_data);form.addRow("NS ACK reader URL",self.ns_ack);l.addWidget(g)
+        self.transport=QtWidgets.QComboBox();self.transport.addItems(["TCP VIB1","Network Streams","JKI Waveforms"]);self.ns_port=self.spin(0,65535,0);self.ns_data=QtWidgets.QLineEdit("data/writer");self.ns_ack=QtWidgets.QLineEdit("ack/reader");self.jki_local=QtWidgets.QLineEdit("PC");self.jki_remote=QtWidgets.QLineEdit("RT")
+        form.addRow("Transport",self.transport);form.addRow("Source IP",self.host);form.addRow("TCP port",self.port);form.addRow("Reliable TCP",self.reliable);form.addRow("NS port (0=locator)",self.ns_port);form.addRow("NS waveform writer URL",self.ns_data);form.addRow("NS ACK reader URL",self.ns_ack);form.addRow("JKI local name",self.jki_local);form.addRow("JKI remote name",self.jki_remote);l.addWidget(g)
         self.transport.currentTextChanged.connect(self.transport_changed);self.transport_changed()
         g=QtWidgets.QGroupBox("Analysis configuration");f=QtWidgets.QFormLayout(g);self.analysis=QtWidgets.QComboBox();self.analysis.addItems(["Live / FFT","Random / FRF","Swept sine","Transient / SRS"])
         self.fft=QtWidgets.QComboBox();self.fft.addItems(["512","1024","2048","4096","8192","16384","32768"]);self.fft.setCurrentText("2048");self.fft.setEditable(True);self.fft.setToolTip("Even FFT length 200–32768 (100–16384 spectral lines)")
@@ -725,19 +728,20 @@ class Dashboard(QtWidgets.QMainWindow):
         self.shock_group=QtWidgets.QGroupBox("Transient capture / SRS");sh=QtWidgets.QFormLayout(self.shock_group);self.damping=self.spin(1,99,5,1);self.shock_lo=self.spin(1,19999,100,1);self.shock_hi=self.spin(2,20000,10000,1);self.div=QtWidgets.QComboBox();self.div.addItems(["1","3","6","12","24"]);self.div.setCurrentText("6");self.duration=self.spin(.05,60,.2,2);self.shock_lp=self.spin(0,100000,0,1);self.shock_hp=self.spin(0,100000,0,1);self.shock_dc=QtWidgets.QCheckBox();self.shock_trend=QtWidgets.QCheckBox();self.shock_all=QtWidgets.QCheckBox("Calculate SRS for every source channel")
         for k,v in [("Damping (%)",self.damping),("Min frequency (Hz)",self.shock_lo),("Max frequency (Hz)",self.shock_hi),("Bands per octave",self.div),("Post-trigger seconds",self.duration),("Low-pass Hz (0 off)",self.shock_lp),("Band-pass lower Hz (0 off)",self.shock_hp),("Remove DC",self.shock_dc),("Remove linear trend",self.shock_trend),("SRS all channels",self.shock_all)]:sh.addRow(k,v)
         row.addWidget(self.shock_group,1);self.make_event_setup(l);l.addStretch()
-        self.setup_controls=[self.host,self.port,self.reliable,self.transport,self.ns_port,self.ns_data,self.ns_ack,self.analysis,self.fft,self.overlap,self.window,self.avg,self.mode,self.reference,self.sine_lo,self.sine_hi,self.sine_band,self.sine_band_mode,self.damping,self.shock_lo,self.shock_hi,self.div,self.duration,self.shock_lp,self.shock_hp,self.shock_dc,self.shock_trend,self.shock_all]
+        self.setup_controls=[self.host,self.port,self.reliable,self.transport,self.ns_port,self.ns_data,self.ns_ack,self.jki_local,self.jki_remote,self.analysis,self.fft,self.overlap,self.window,self.avg,self.mode,self.reference,self.sine_lo,self.sine_hi,self.sine_band,self.sine_band_mode,self.damping,self.shock_lo,self.shock_hi,self.div,self.duration,self.shock_lp,self.shock_hp,self.shock_dc,self.shock_trend,self.shock_all]
         for g in self.findChildren(QtWidgets.QFormLayout):
             g.setLabelAlignment(QtCore.Qt.AlignmentFlag.AlignLeft|QtCore.Qt.AlignmentFlag.AlignVCenter);g.setFieldGrowthPolicy(QtWidgets.QFormLayout.FieldGrowthPolicy.FieldsStayAtSizeHint);g.setVerticalSpacing(8);g.setHorizontalSpacing(18)
         for w in self.setup_controls:
             if isinstance(w,(QtWidgets.QLineEdit,QtWidgets.QComboBox,QtWidgets.QSpinBox,QtWidgets.QDoubleSpinBox)):w.setMinimumWidth(190);w.setMaximumWidth(280)
-        for w in (self.host,self.ns_data,self.ns_ack):w.setMaximumWidth(340)
+        for w in (self.host,self.ns_data,self.ns_ack,self.jki_local,self.jki_remote):w.setMaximumWidth(340)
         self.mode_changed(self.analysis.currentText())
     def transport_changed(self,*args):
-        ns=self.transport.currentText()=="Network Streams";running=bool(self.worker and self.worker.isRunning())
+        ns=self.transport.currentText()=="Network Streams";jki=self.transport.currentText()=="JKI Waveforms";running=bool(self.worker and self.worker.isRunning())
         form=self.host.parentWidget().layout()
         for w in (self.ns_port,self.ns_data,self.ns_ack):form.setRowVisible(w,ns);w.setEnabled(ns and not running)
-        for w in (self.port,self.reliable):form.setRowVisible(w,not ns)
-        self.port.setEnabled(not ns and not running);self.reliable.setEnabled(not ns and not running)
+        for w in (self.jki_local,self.jki_remote):form.setRowVisible(w,jki);w.setEnabled(jki and not running)
+        for w in (self.port,self.reliable):form.setRowVisible(w,not ns and not jki)
+        self.port.setEnabled(not ns and not jki and not running);self.reliable.setEnabled(not ns and not jki and not running)
     def make_event_setup(self,l):
         g=QtWidgets.QGroupBox("Pre-test verification and recording");f=QtWidgets.QFormLayout(g)
         self.event_folder=QtWidgets.QLineEdit(str(pathlib.Path.home()/"VibrationCaptures"));browse=QtWidgets.QPushButton("Browse…");row=QtWidgets.QHBoxLayout();row.addWidget(self.event_folder,1);row.addWidget(browse);f.addRow("Recording folder",row)
@@ -854,7 +858,7 @@ class Dashboard(QtWidgets.QMainWindow):
     def connect_source(self):
         if self.worker and self.worker.isRunning():return
         try:
-            rows=self.channel_rows();settings={"transport":self.transport.currentText(),"ns_port":self.ns_port.value(),"ns_data":self.ns_data.text().strip(),"ns_ack":self.ns_ack.text().strip(),"reliable":self.reliable.isChecked() or self.transport.currentText()=="Network Streams","shock_all":self.shock_all.isChecked(),"analysis":self.analysis.currentText(),"reference":self.reference.value()-1,"sine":(self.sine_lo.value(),self.sine_hi.value(),self.sine_band.value(),self.sine_band_mode.currentIndex()),"shock":(self.damping.value()/100,self.shock_lo.value(),self.shock_hi.value(),int(self.div.currentText()),self.duration.value(),self.shock_lp.value(),self.shock_hp.value(),self.shock_dc.isChecked(),self.shock_trend.isChecked())}
+            rows=self.channel_rows();settings={"transport":self.transport.currentText(),"ns_port":self.ns_port.value(),"ns_data":self.ns_data.text().strip(),"ns_ack":self.ns_ack.text().strip(),"jki_local":self.jki_local.text().strip() or "PC","jki_remote":self.jki_remote.text().strip() or "RT","reliable":self.reliable.isChecked() or self.transport.currentText()=="Network Streams","shock_all":self.shock_all.isChecked(),"analysis":self.analysis.currentText(),"reference":self.reference.value()-1,"sine":(self.sine_lo.value(),self.sine_hi.value(),self.sine_band.value(),self.sine_band_mode.currentIndex()),"shock":(self.damping.value()/100,self.shock_lo.value(),self.shock_hi.value(),int(self.div.currentText()),self.duration.value(),self.shock_lp.value(),self.shock_hp.value(),self.shock_dc.isChecked(),self.shock_trend.isChecked())}
             fft=int(self.fft.currentText())
             if not 200<=fft<=32768 or fft%2:raise ValueError("FFT length must be even, 200–32768")
             from analysis_modes import validate_sine,validate_srs
@@ -877,7 +881,7 @@ class Dashboard(QtWidgets.QMainWindow):
         for item in self.empty_items.values():item.show()
         self.cursor_manual=False;self.psd_manual=False
         for line in (self.wave_line,self.spec_line,self.psd_line,self.frf_line,self.coherence_line,self.sine_line,self.sine_phase_line,self.event_wave_line,self.srs_line,self.srs_residual):line.setData([],[])
-        self.trigger_marker.hide();self.set_state("CONNECTING");self.note.setText("Opening TCP waveform stream...");self.buttons(True)
+        self.trigger_marker.hide();self.set_state("CONNECTING");self.note.setText(f"Opening {self.transport.currentText()} stream...");self.buttons(True)
         self.worker=Receiver(self.host.text().strip(),self.port.value(),fft,self.overlap.value(),self.window.currentIndex(),self.avg.value(),self.mode.currentIndex(),self.dll,self,settings,cal)
         self.worker.online.connect(self.online);self.worker.failure.connect(self.error);self.worker.finished.connect(self.ended);self.worker.start()
     def online(self,c,fs,b):
@@ -939,25 +943,32 @@ class Dashboard(QtWidgets.QMainWindow):
                 if self.last_sine!=info.next_sample:self.sine_history.append((info.frequency_hz,rows));self.sine_history=self.sine_history[-2000:];self.last_sine=info.next_sample
         # Rendering is expensive: redraw only for a new frame (or an explicit request).
         if self.freeze.isChecked() or (self.displayed is self.frame and not self.redraw):return
+        now=time.monotonic()
+        if not self.redraw and now-self.last_render<self.render_period:return
+        self.last_render=now
         self.redraw=False;self.displayed=self.frame;self.export_btn.setEnabled(r["amplitude"] is not None);self.export_action.setEnabled(self.export_btn.isEnabled())
         if self.table.rowCount()!=f.data.shape[0]:return
-        self.render_live();self.render_random()
+        page=self.pages.currentIndex()
+        if page==0:self.render_live()
+        elif page==1:self.render_random()
         if r.get("sine") is not None:
             info,rows=r["sine"];k=self.sine_channel.currentIndex();x=rows[k];self.sine_values.setText(f"{info.frequency_hz:.2f} Hz | Fundamental RMS {x['fundamental_rms']:.5g} | Broadband RMS {x['broadband_rms']:.5g} | Transmissibility {x['transmissibility']:.4g}")
-            self.render_sine()
+            if page==2:self.render_sine()
         elif r.get("mode")=="Swept sine":
             # Keep the curve through sweep turnarounds, where tracking is briefly invalid.
             self.sine_values.setText(r.get("mode_error") or "Awaiting valid reference"+(" (showing earlier points)" if self.sine_history else ""))
         if r.get("shock") is not None:
             self.empty_items[self.event_wave].hide();self.empty_items[self.srs].hide()
-            i,hz,bins,raw=r["shock"];self.srs_last=(f,i,hz,bins,raw);self.srs_extra=(r["shock_all"],r["shock_waves"],r["shock_ref"],r["shock_ids"]);self.render_srs()
+            i,hz,bins,raw=r["shock"];self.srs_last=(f,i,hz,bins,raw);self.srs_extra=(r["shock_all"],r["shock_waves"],r["shock_ref"],r["shock_ids"])
+            if page==3:self.render_srs()
         elif r.get("mode")=="Transient / SRS" and (self.srs_last is None or r.get("shock_note") or r.get("mode_error")):
             self.shock_values.setText(r.get("mode_error") or r.get("shock_note") or "Awaiting trigger — press Capture now to take a snapshot")
-        self.selection_busy=True
-        for i,s in enumerate(r["stats"]):
-            for j,k in enumerate(("rms","minimum","maximum","peak"),1):self.table.item(i,j).setText(f"{s[k]:.4f}");self.table.item(i,j).setTextAlignment(QtCore.Qt.AlignmentFlag.AlignRight|QtCore.Qt.AlignmentFlag.AlignVCenter)
-        self.selection_busy=False
-        self.graphs.refresh_all()
+        if page==0:
+            self.selection_busy=True
+            for i,s in enumerate(r["stats"]):
+                for j,k in enumerate(("rms","minimum","maximum","peak"),1):self.table.item(i,j).setText(f"{s[k]:.4f}");self.table.item(i,j).setTextAlignment(QtCore.Qt.AlignmentFlag.AlignRight|QtCore.Qt.AlignmentFlag.AlignVCenter)
+            self.selection_busy=False
+            self.graphs.refresh_all()
     def export(self):
         if self.displayed is None:return
         f,r,*_=self.displayed

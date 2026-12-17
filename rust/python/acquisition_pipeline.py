@@ -16,26 +16,30 @@ class Pipeline:
             except queue.Full:pass
         return False
     def connect(self):
+        if self.o.settings.get("transport")=="JKI Waveforms":
+            from jki_waveform_transport import JkiWaveformTransport
+            return JkiWaveformTransport(self.o.host,self.o.settings.get("jki_local","PC"),self.o.settings.get("jki_remote","RT"))
         if self.o.settings.get("transport")=="Network Streams":
             from network_stream_transport import NetworkStreamsTransport
             return NetworkStreamsTransport(self.o.host,self.o.settings.get("ns_port"),self.o.settings.get("ns_data","data/writer"),self.o.settings.get("ns_ack","ack/reader"))
         return socket.create_connection((self.o.host,self.o.port),timeout=3)
     def read(self):
-        o=self.o;reliable=o.settings.get("reliable",False);continuity=Continuity();deadline=None
+        o=self.o;reliable=o.settings.get("reliable",False);jki=o.settings.get("transport")=="JKI Waveforms";continuity=Continuity();deadline=None
         try:
             while not o.stop_flag.is_set() and not self.writer_done.is_set():
                 try:
                     with self.connect() as sock:
+                        if jki:continuity=Continuity()
                         with o.guard:o.sock=sock
-                        sock.settimeout(10 if reliable else 3)
-                        if reliable:hello(sock,self.run_id,self.next_seq,self.next_index)
+                        if not jki:sock.settimeout(10 if reliable else 3)
+                        if reliable and not jki:hello(sock,self.run_id,self.next_seq,self.next_index)
                         while not o.stop_flag.is_set() and not self.writer_done.is_set():
-                            f=receive(sock)
+                            f=sock.receive_frame() if jki else receive(sock)
                             if reliable and (not f.run or self.run_id not in (0,f.run) or f.seq!=self.next_seq or f.first!=self.next_index):raise ValueError("Replay response does not match acknowledged sample index")
                             continuity.check(f);self.received+=1;deadline=None
                             token=threading.Event()
                             if not self.put(self.raw,(f,token)):return
-                            if reliable:
+                            if reliable and not jki:
                                 # No ACK until writer has processed and durably checkpointed.
                                 while not token.wait(.1):
                                     if self.writer_done.is_set():return
@@ -44,7 +48,7 @@ class Pipeline:
                                 ack(sock,self.run_id,self.next_seq,self.next_index)
                 except (OSError,EOFError) as exc:
                     if o.stop_flag.is_set() or self.writer_done.is_set():break
-                    if not reliable:raise
+                    if not reliable and not jki:raise
                     if deadline is None:deadline=time.monotonic()+10
                     if time.monotonic()>=deadline:raise RuntimeError("Replay reconnect failed: "+str(exc))
                     self.reconnects+=1
