@@ -26,7 +26,19 @@ def __getattr__(name):
     raise AttributeError(name)
 
 
+def _frozen_setup():
+    """In the packaged .exe the native engine DLL sits next to the bundled libraries."""
+    if getattr(sys, "frozen", False):
+        import pathlib
+        base = pathlib.Path(getattr(sys, "_MEIPASS", pathlib.Path(sys.executable).parent))
+        for candidate in (base / "vibration_engine.dll", pathlib.Path(sys.executable).parent / "vibration_engine.dll"):
+            if candidate.is_file():
+                os.environ.setdefault("VE_DLL_PATH", str(candidate))
+                break
+
+
 def main():
+    _frozen_setup()
     from PySide6 import QtWidgets
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
     splash = None
