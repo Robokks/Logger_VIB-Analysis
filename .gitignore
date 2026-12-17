@@ -10,3 +10,4 @@ rust/python/jki_rt_reader.*.log
 /rust/endurance-smoke.json
 /rust/dependency-tree.txt
 /rust/dll-dependencies.txt
+/rust/build/

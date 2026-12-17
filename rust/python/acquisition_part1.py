@@ -71,32 +71,58 @@ def safe_name(text):
 class StatsLog:
     """RMS, min, max and peak of every recorded channel per interval, with timestamp and elapsed seconds.
 
-    Values are in the channel's engineering unit (the same data that is recorded). The timestamp is the end of the
-    interval on the workstation clock (capture start + elapsed sample time), not a hardware timestamp. The last
-    partial interval is written when the recording ends.
+    Values are in the channel's engineering unit (the same data that is recorded). Each row is stamped with the START
+    of its interval: the first row carries the moment logging began (system time) and start_s = 0; end_s is the end of
+    the interval. start_s / end_s count recorded samples (exact). The timestamps are PC system-clock time, estimated
+    from when each block arrived, not a hardware timestamp. The last partial interval is written when the recording ends.
     """
-    HEADER=["timestamp_local","timestamp_utc","elapsed_s","channel","name","unit","rms","min","max","peak","samples"]
+    # kurtosis is Pearson's (a Gaussian signal gives 3); skewness and std use the whole interval (population form);
+    # crest_factor = peak / rms. Skewness, kurtosis and crest factor are left empty when they are undefined (constant signal).
+    HEADER=["start_timestamp_local","start_timestamp_utc","start_s","end_s","channel","name","unit","rms","min","max","peak",
+            "mean","std","peak_to_peak","crest_factor","skewness","kurtosis","samples"]
     def __init__(self,path,labels,names,units,fs,interval,start_utc):
         self.labels,self.names,self.units,self.fs=labels,names,units,float(fs)
-        self.span=max(1,round(self.fs*interval));self.start=start_utc;self.total=0;self.closed=False
+        self.span=max(1,round(self.fs*interval));self.start=start_utc;self.total=0;self.closed=False;self.last_stamp=None
         self.file=pathlib.Path(path).open("x",encoding="utf-8",newline="");self.writer=csv.writer(self.file);self.writer.writerow(self.HEADER);self.file.flush()
         self.reset()
     def reset(self):
-        n=len(self.labels);self.sumsq=np.zeros(n);self.low=np.full(n,np.inf);self.high=np.full(n,-np.inf);self.count=0
+        n=len(self.labels);self.sumsq=np.zeros(n);self.low=np.full(n,np.inf);self.high=np.full(n,-np.inf);self.count=0;self.seg_start=None
+        self.mean=np.zeros(n);self.m2=np.zeros(n);self.m3=np.zeros(n);self.m4=np.zeros(n)   # running central moments (sums)
+    def merge(self,nb,mb,b2,b3,b4):
+        """Combine the central moments of a new chunk with the interval so far (Pebay / Chan), safe for large DC offsets."""
+        na=self.count
+        if na==0:
+            self.mean,self.m2,self.m3,self.m4=mb,b2,b3,b4;return
+        n=na+nb;d=mb-self.mean
+        m4=self.m4+b4+d**4*na*nb*(na*na-na*nb+nb*nb)/n**3+6*d**2*(na*na*b2+nb*nb*self.m2)/n**2+4*d*(na*b3-nb*self.m3)/n
+        m3=self.m3+b3+d**3*na*nb*(na-nb)/n**2+3*d*(na*b2-nb*self.m2)/n
+        m2=self.m2+b2+d**2*na*nb/n
+        self.mean=self.mean+d*nb/n;self.m4,self.m3,self.m2=m4,m3,m2
     def add(self,x):
-        pos=0
-        while pos<x.shape[1]:
-            take=min(self.span-self.count,x.shape[1]-pos);seg=np.asarray(x[:,pos:pos+take],dtype=np.float64)
+        pos=0;arrival=datetime.datetime.now(datetime.timezone.utc);n=x.shape[1]
+        while pos<n:
+            if self.count==0:
+                # System time at the first sample of this interval: the first interval starts when logging began,
+                # later ones are placed by the arrival time of this block minus the samples still to come in it.
+                stamp=self.start if self.total==0 else arrival-datetime.timedelta(seconds=(n-pos)/self.fs)
+                self.seg_start=stamp if self.last_stamp is None or stamp>self.last_stamp else self.last_stamp
+            take=min(self.span-self.count,n-pos);seg=np.asarray(x[:,pos:pos+take],dtype=np.float64)
             self.sumsq+=np.einsum("ij,ij->i",seg,seg);self.low=np.minimum(self.low,seg.min(axis=1));self.high=np.maximum(self.high,seg.max(axis=1))
+            mb=seg.mean(axis=1);dev=seg-mb[:,None];d2=dev*dev
+            self.merge(take,mb,d2.sum(axis=1),(d2*dev).sum(axis=1),(d2*d2).sum(axis=1))
             self.count+=take;pos+=take
             if self.count>=self.span:self.emit()
     def emit(self):
         if self.count==0:return
-        self.total+=self.count;elapsed=self.total/self.fs;stamp=self.start+datetime.timedelta(seconds=elapsed)
+        begin=self.total/self.fs;self.total+=self.count;end=self.total/self.fs;stamp=self.seg_start or self.start;self.last_stamp=stamp
         local=stamp.astimezone().isoformat(timespec="milliseconds");utc=stamp.isoformat(timespec="milliseconds")
-        rms=np.sqrt(self.sumsq/self.count);peak=np.maximum(np.abs(self.low),np.abs(self.high))
+        n=self.count;rms=np.sqrt(self.sumsq/n);peak=np.maximum(np.abs(self.low),np.abs(self.high));var=self.m2/n
+        with np.errstate(all="ignore"):
+            crest=peak/rms;skew=(self.m3/n)/var**1.5;kurt=(self.m4/n)/var**2
+        def cell(v):return f"{v:.9g}" if np.isfinite(v) else ""
         for k,label in enumerate(self.labels):
-            self.writer.writerow([local,utc,f"{elapsed:.3f}",label,self.names[k],self.units[k],f"{rms[k]:.9g}",f"{self.low[k]:.9g}",f"{self.high[k]:.9g}",f"{peak[k]:.9g}",self.count])
+            self.writer.writerow([local,utc,f"{begin:.3f}",f"{end:.3f}",label,self.names[k],self.units[k],f"{rms[k]:.9g}",f"{self.low[k]:.9g}",f"{self.high[k]:.9g}",f"{peak[k]:.9g}",
+                                  f"{self.mean[k]:.9g}",f"{np.sqrt(var[k]):.9g}",f"{self.high[k]-self.low[k]:.9g}",cell(crest[k]),cell(skew[k]),cell(kurt[k]),n])
         self.file.flush();self.reset()
     def sync(self):
         if not self.closed:os.fsync(self.file.fileno())
