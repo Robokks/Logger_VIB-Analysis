@@ -68,7 +68,7 @@ class DesktopMenus:
             except OSError as e:self.w.note.setText(str(e))
     def layout(self):
         w=self.w
-        return {"version":1,"theme":w.theme.currentText(),"page":w.nav.currentIndex(),"view":w.layout_mode.currentText(),"grid":w.grid_size.currentText(),"domain":w.grid_domain.currentText(),"selected":w.selected() if w.channels else (w.saved_selection if w.saved_selection is not None else [0]),"focus":max(0,w.channel.currentIndex()),"panel":self.panel.isChecked(),"spectrum":{"low":w.range_low.value(),"high":w.range_high.value(),"db":w.db.isChecked(),"log":w.logfreq.isChecked()},"graphs":w.graphs.settings}
+        return {"version":1,"theme":w.theme.currentText(),"page":w.nav.currentIndex(),"view":w.layout_mode.currentText(),"grid":w.grid_size.currentText(),"domain":w.grid_domain.currentText(),"selected":w.selected() if w.channels else (w.saved_selection if w.saved_selection is not None else [0]),"focus":max(0,w.channel.currentIndex()),"panel":self.panel.isChecked(),"spectrum":{"low":w.range_low.value(),"high":w.range_high.value(),"db":w.db.isChecked(),"log":w.logfreq.isChecked()},"graph_units":w.graph_units.currentIndex(),"filter":{"kind":w.filter_spec.kind,"f1":w.filter_spec.f1,"f2":w.filter_spec.f2,"order":w.filter_spec.order},"graphs":w.graphs.settings}
     def write_layout(self,path):
         p=pathlib.Path(path);f=tempfile.NamedTemporaryFile("w",encoding="utf-8",dir=p.parent,delete=False)
         try:
@@ -86,9 +86,18 @@ class DesktopMenus:
         sel=d["selected"];page=d["page"];focus=d["focus"];s=d["spectrum"]
         if not isinstance(sel,list) or len(sel)>160 or not all(type(x) is int and 0<=x<160 for x in sel) or type(page) is not int or not 0<=page<7 or type(focus) is not int or not 0<=focus<160:raise ValueError("Invalid selection")
         if not 0<=float(s["low"])<float(s["high"])<=500000 or type(s["db"]) is not bool or type(s["log"]) is not bool or type(d["panel"]) is not bool:raise ValueError("Invalid range")
+        units=d.get("graph_units",0)
+        if type(units) is not int or not 0<=units<w.graph_units.count():raise ValueError("Invalid graph units")
+        import live_filter
+        fd=d.get("filter",{"kind":"Off"})
+        if not isinstance(fd,dict):raise ValueError("Invalid filter")
+        base=live_filter.Spec()
+        try:
+            filt=live_filter.validate(live_filter.Spec(fd.get("kind","Off"),float(fd.get("f1",base.f1)),float(fd.get("f2",base.f2)),fd.get("order",base.order)))
+        except (TypeError,ValueError) as exc:raise ValueError("Invalid filter") from exc
         if not isinstance(d["graphs"],dict) or len(d["graphs"])>100:raise ValueError("Invalid graphs")
         g={k:validated(v) for k,v in d["graphs"].items() if isinstance(k,str) and len(k)<=200}
-        w.graphs.settings=g;w.saved_selection=sel;w.theme.setCurrentText(d["theme"]);w.nav.setCurrentIndex(page);w.layout_mode.setCurrentText(d["view"]);w.grid_size.setCurrentText(d["grid"]);w.grid_domain.setCurrentText(d["domain"])
+        w.graph_units.setCurrentIndex(units);w.set_filter(filt);w.graphs.settings=g;w.saved_selection=sel;w.theme.setCurrentText(d["theme"]);w.nav.setCurrentIndex(page);w.layout_mode.setCurrentText(d["view"]);w.grid_size.setCurrentText(d["grid"]);w.grid_domain.setCurrentText(d["domain"])
         w.range_low.setValue(float(s["low"]));w.range_high.setValue(float(s["high"]));w.db.setChecked(s["db"]);w.logfreq.setChecked(s["log"]);self.panel.setChecked(d["panel"]);self.toggle_panel()
         w.selection_busy=True
         for i in range(w.table.rowCount()):w.table.item(i,0).setCheckState(QtCore.Qt.CheckState.Checked if i in sel else QtCore.Qt.CheckState.Unchecked)

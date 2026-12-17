@@ -1,0 +1,103 @@
+"""Run the workstation with Python live analysis. Native offline tools still need the DLL.
+
+Options: --daq, --jki, --connect, --verify, --no-splash (also VIB_NO_SPLASH=1).
+"""
+import os
+import sys
+
+_LOADED = {}
+
+
+def _load():
+    """Import the heavy modules (numpy, SciPy, pyqtgraph, dashboard). Done after the splash is on screen."""
+    if not _LOADED:
+        import dashboard as d
+        import offline_random
+        import scipy_live as backend
+        _LOADED.update(d=d, offline_random=offline_random, backend=backend)
+        globals().update(_LOADED)
+    return _LOADED
+
+
+def __getattr__(name):
+    # Helper scripts use dashboard_scipy.d / .backend / .offline_random after importing this module.
+    if name in ("d", "backend", "offline_random"):
+        return _load()[name]
+    raise AttributeError(name)
+
+
+def main():
+    from PySide6 import QtWidgets
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    splash = None
+    if "--no-splash" not in sys.argv and not os.environ.get("VIB_NO_SPLASH"):
+        import splash as splash_module
+        splash = splash_module.Splash()
+        splash.show()
+        splash.step("Starting", 0.06)
+
+    def step(text, fraction):
+        if splash is not None:
+            splash.step(text, fraction)
+
+    step("Loading analysis libraries", 0.15)
+    modules = _load()
+    d, backend, offline_random = modules["d"], modules["backend"], modules["offline_random"]
+    step("Preparing live analysis", 0.60)
+    d.load_dll = lambda path: None
+    d.MultiEngine, d.Sine, d.Shock = backend.Engine, backend.Sine, backend.Shock
+    original = offline_random.live_product
+
+    def live(f, r, ch, name, division, dll=None):
+        if name != 'Octave RMS':
+            return original(f, r, ch, name, division, dll)
+        if r['psd'] is None:
+            return None
+        hz = r['frequency']
+        return (*backend.octave(None, r['psd'][ch], f.fs, division, max(1, hz[1]), hz[-1]), 'Frequency (Hz)', 'RMS')
+    offline_random.live_product = live
+
+    class Workstation(d.Dashboard):
+        def navigate(self, i):
+            super().navigate(i)
+            if i == 0:
+                self.analysis.setCurrentIndex(0)
+
+    app.setStyle('Fusion')
+    app.setWindowIcon(d.app_icon())
+    step("Building workspace", 0.78)
+    win = Workstation(None)
+    win.setWindowTitle('Vibration DAS')
+    win.layout_mode.setCurrentText('Grid')
+    win.host.setText('127.0.0.1')
+    win.port.setValue(5501)
+    if '--daq' in sys.argv:
+        win.transport.setCurrentText('NI-DAQmx')
+        win.nav.setCurrentIndex(4)
+    if '--jki' in sys.argv:
+        sys.setswitchinterval(.0005)
+        win.transport.setCurrentText('JKI SGL')
+        win.jki_rate.setValue(50000)
+        win.host.setText('192.168.5.222')
+        win.saved_selection = set(range(160))
+        win.grid_size.setCurrentText('4')
+        win.setWindowTitle('Vibration DAS | JKI SGL | 192.168.5.222')
+        rows = win.channel_rows()
+        for row in rows:
+            row[3] = 'V'
+        win.config.put(rows)
+    step("Opening workstation", 0.92)
+    if splash is not None:
+        splash.finish(win)
+    else:
+        win.show()
+    if '--connect' in sys.argv:
+        d.QtCore.QTimer.singleShot(500, win.connect_source)
+    if '--verify' in sys.argv:
+        import verify_live
+        verify_live.start(win)
+    return app.exec()
+
+
+if __name__ == '__main__':
+    sys.exit(main())

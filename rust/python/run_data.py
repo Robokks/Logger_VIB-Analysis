@@ -22,9 +22,12 @@ class Run:
         self.tdms=self.meta["format"]=="VIB-tdms-1"
         self.fs=float(self.meta["sample_rate_hz"]);self.ids=self.meta["channel_ids"];self.rows={r[0]:r for r in load(self.path/"channels.csv")}
         if not 1<=len(self.ids)<=160 or len(set(self.ids))!=len(self.ids) or any(i not in self.rows for i in self.ids) or not np.isfinite(self.fs) or self.fs<=0:raise ValueError("Invalid capture metadata")
+        # The data file may carry the user's recording name; it must stay a plain file inside this folder.
+        data=self.meta.get("data") or ("waveform.tdms" if self.tdms else "voltage.f32")
+        if not isinstance(data,str) or pathlib.Path(data).name!=data or pathlib.Path(data).suffix.lower()!=(".tdms" if self.tdms else ".f32"):raise ValueError("Invalid recording data file name")
         if self.tdms:
             from nptdms import TdmsFile
-            p=self.path/"waveform.tdms";self.state=self.meta["state"];self.checkpoint_count=int(self.meta["samples_per_channel"]);self.trailing=max(0,p.stat().st_size-int(self.meta["committed_bytes"]));self.uncheckpointed=0
+            p=self.path/data;self.state=self.meta["state"];self.checkpoint_count=int(self.meta["samples_per_channel"]);self.trailing=max(0,p.stat().st_size-int(self.meta["committed_bytes"]));self.uncheckpointed=0
             committed=int(self.meta["committed_bytes"]);self.recovery=None;self.tdms_path=p
             if committed<=0 or committed>p.stat().st_size:raise ValueError("TDMS durable checkpoint outside file")
             if self.trailing:
@@ -46,7 +49,7 @@ class Run:
             if self.count<1:raise ValueError("No committed TDMS samples")
             if self.state=="COMPLETE" and (any(n!=self.count for n in lengths) or self.count!=self.checkpoint_count or self.trailing):raise ValueError("Complete TDMS size mismatch")
             return
-        p=self.path/"voltage.f32";size=p.stat().st_size;stride=4*len(self.ids)
+        p=self.path/data;size=p.stat().st_size;stride=4*len(self.ids)
         self.count=size//stride;self.trailing=size%stride
         self.state=self.meta["state"];self.checkpoint_count=int(self.meta["samples_per_channel"]);self.uncheckpointed=max(0,self.count-self.checkpoint_count)
         if self.state=="COMPLETE" and (self.trailing or self.count!=self.meta["samples_per_channel"]):raise ValueError("Complete recording size mismatch")

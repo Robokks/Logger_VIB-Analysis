@@ -4,9 +4,23 @@ import numpy as np
 from PySide6 import QtCore,QtGui,QtWidgets
 import pyqtgraph as pg
 class FormattedAxis(pg.AxisItem):
-    def __init__(self,*a,**k):super().__init__(*a,**k);self.number_format="Auto"
+    def __init__(self,*a,**k):
+        self.number_format="Auto"
+        super().__init__(*a,**k)
+        self.enableAutoSIPrefix(False)
     def tickStrings(self,values,scale,spacing):
-        if self.number_format=="Auto" or self.logMode:return super().tickStrings(values,scale,spacing)
+        if self.logMode:return super().tickStrings(values,scale,spacing)
+        if self.number_format=="Auto":
+            step=abs(spacing)
+            if not step:return [f"{v:g}" for v in values]
+            digits=max(0,1-int(math.floor(math.log10(step))))
+            def label(v):
+                if abs(v)<step*1e-8:return "0"
+                if abs(v)>=1e6 or abs(v)<1e-6:
+                    return format(v,f".{max(3,math.ceil(math.log10(abs(v)/step))+2)}g")
+                text=f"{v:.{digits}f}"
+                return text.rstrip("0").rstrip(".") if digits else text
+            return [label(v) for v in values]
         return [format(v*scale,{"Fixed 3":".3f","Scientific":".3e"}[self.number_format]) for v in values]
 def defaults():
     def axis():return {"mode":"Default","auto":True,"min":0.,"max":1.,"label":"","unit":"","format":"Auto"}
@@ -80,14 +94,23 @@ class GraphManager(QtCore.QObject):
             z["curves"].clear();z["legend_sig"]=None
             for line in z["lines"]:line.hide()
             if z["readout"] is not None:z["readout"].hide()
-    def data(self,p,line,x,y,key,name="",spectrum=False,power=False,**kw):
+    def data(self,p,line,x,y,key,name="",spectrum=False,power=False,channel=None,**kw):
         z=self.items[p];prior=z["curves"].get(line);dynamic=z.get("dynamic") or z["key"].startswith("Grid ") or p in (self.owner.wave,self.owner.spec)
         base=line.opts.get("pen") if prior is None or dynamic else prior["base_pen"]
-        z["curves"][line]={"x":np.asarray(x),"y":np.asarray(y),"key":key,"name":name or key,"spectrum":spectrum,"power":power,"kw":kw,"base_pen":base}
+        y=np.asarray(y);level=False
+        if channel is not None and spectrum:
+            # Display-only channel filter: apply its magnitude response to the analysed spectrum.
+            g=self.owner.filter_gain(x,power)
+            if g is not None and len(g)==len(y):y=y*g
+        if channel is not None:
+            # Display-only acceleration unit conversion; the source data are never modified.
+            converted=self.owner.graph_scale(channel,"psd" if power else "amp" if spectrum else "time")
+            if converted is not None:y=y*converted[0];level=converted[1] and spectrum
+        z["curves"][line]={"x":np.asarray(x),"y":y,"key":key,"name":name or key,"spectrum":spectrum,"power":power,"kw":kw,"base_pen":base,"level":level}
         self.draw(p,line,z["curves"][line])
     def draw(self,p,line,r):
         s=self.config(p);a=s["plots"].get(r["key"],{});mode=s["y"]["mode"]
-        db=mode=="dB" or (mode=="Default" and r["spectrum"] and self.owner.db.isChecked())
+        db=mode=="dB" or r.get("level",False) or (mode=="Default" and r["spectrum"] and self.owner.db.isChecked())
         y=r["y"]
         if db:y=(10 if r["power"] else 20)*np.log10(np.maximum(y if r["power"] else np.abs(y),1e-30))
         if a:
