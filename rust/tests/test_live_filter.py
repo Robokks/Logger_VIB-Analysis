@@ -107,6 +107,67 @@ class TestFilterDashboard(unittest.TestCase):
             win.set_filter(Spec("Low-pass",f.fs));_,s=win.spec_line.getData();np.testing.assert_allclose(s,raw_spec,rtol=1e-6);self.assertIn("Filter inactive",win.note.text())
         finally:win.close();server.stop();t.join(5)
 
+    def test_filter_only_on_chosen_channels(self):
+        from PySide6 import QtCore
+        win,server,t,wait=self.dashboard()
+        try:
+            win.layout_mode.setCurrentText("Overlay")
+            for i in range(4):win.table.item(i,0).setCheckState(QtCore.Qt.CheckState.Checked)
+            win.freeze.setChecked(True);wait(lambda:False,.3)
+            f,r,*_=win.displayed;ids=win.selected();focus=win.channel.currentIndex();focus=focus if focus in ids else ids[0]
+            other=next(i for i in ids if i!=focus);third=next(i for i in ids if i not in (focus,other))
+            wave=getattr(win,"message_wave",None);wave=f.data if wave is None else wave
+            spec=Spec("Low-pass",5000,channels=(other,));win.set_filter(spec)
+            self.assertEqual(win.filter_btn.text(),"Filter: LP 5000 Hz (1 ch)");self.assertIn(f"CH{other+1:03d}",win.filter_btn.toolTip())
+            gain=live_filter.gain(live_filter.design(spec,f.fs),r["frequency"],f.fs)
+            _,filtered=win.extra_curves[other][1].getData();np.testing.assert_allclose(filtered,r["amplitude"][other]*gain,rtol=1e-5,atol=1e-9)
+            _,untouched=win.extra_curves[third][1].getData();np.testing.assert_allclose(untouched,r["amplitude"][third],rtol=1e-6)
+            _,focus_spec=win.spec_line.getData();np.testing.assert_allclose(focus_spec,r["amplitude"][focus],rtol=1e-6)
+            _,w=win.extra_curves[other][0].getData();np.testing.assert_allclose(w,live_filter.apply(live_filter.design(spec,f.fs),wave[other])[:len(w)],rtol=1e-4,atol=1e-6)
+            _,w=win.extra_curves[third][0].getData();np.testing.assert_allclose(w,wave[third][:len(w)],rtol=1e-6)
+            # the axis label only names the filter on filtered channels (grid shows one channel per tile)
+            self.assertIn("LP 5000 Hz",win.unit_label(other,"time"));self.assertNotIn("LP",win.unit_label(third,"time"))
+            self.assertTrue(win.filter_applies(other));self.assertFalse(win.filter_applies(third))
+            # dialog: "Channels ticked" and "Focus channel" scopes
+            win.open_filter();d=win.filter_dialog;d.kind.setCurrentText("High-pass");d.f1.setValue(100)
+            d.scope_box.setCurrentIndex(1);d.apply();self.assertEqual(win.filter_spec.channels,tuple(ids))
+            d.scope_box.setCurrentIndex(2);d.apply();self.assertEqual(win.filter_spec.channels,(win.channel.currentIndex(),))
+            for i in range(win.table.rowCount()):win.table.item(i,0).setCheckState(QtCore.Qt.CheckState.Unchecked)
+            d.scope_box.setCurrentIndex(1);before=win.filter_spec;d.apply();self.assertIn("Tick at least one",d.status.text());self.assertEqual(win.filter_spec,before)
+            d.scope_box.setCurrentIndex(0);d.apply();self.assertEqual(win.filter_spec.channels,())
+            with self.assertRaises(ValueError):live_filter.validate(Spec("Low-pass",100,channels=(1,1)))
+            with self.assertRaises(ValueError):live_filter.validate(Spec("Low-pass",100,channels=(200,)))
+        finally:win.close();server.stop();t.join(5)
+
+    def test_units_explain_themselves_for_voltage_channels(self):
+        win,server,t,wait=self.dashboard()
+        try:
+            win.layout_mode.setCurrentText("Overlay");win.freeze.setChecked(True);wait(lambda:False,.3)
+            f,r,*_=win.displayed;c=max(win.channel.currentIndex(),0)
+            original=list(win.units)
+            for i in range(len(win.units)):win.units[i]="V"
+            win.graph_units.setCurrentIndex(1)
+            _,s=win.spec_line.getData();np.testing.assert_allclose(s,r["amplitude"][c],rtol=1e-6)   # nothing to convert: unchanged
+            self.assertIn("no conversion",win.spec.getAxis("left").labelText)
+            self.assertIn("not g or m/s²",win.note.text());self.assertIn("Set unit / sensitivity",win.note.text())
+            win.units[:]=original;win.render_live();self.assertEqual(win.unit_hint(),"")
+            _,s=win.spec_line.getData();np.testing.assert_allclose(s,r["amplitude"][c],rtol=1e-6);self.assertNotIn("no conversion",win.spec.getAxis("left").labelText)
+        finally:win.close();server.stop();t.join(5)
+
+    def test_set_unit_sensitivity_dialog(self):
+        from unittest import mock
+        from PySide6 import QtCore,QtWidgets
+        from dashboard import Dashboard
+        QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        win=Dashboard()
+        try:
+            rows=win.channel_rows();self.assertEqual(rows[0][3],"g")
+            for i in range(160):win.config.item(i,3).setText("V")
+            with mock.patch.object(QtWidgets.QDialog,"exec",return_value=QtWidgets.QDialog.DialogCode.Accepted):win.set_unit_sensitivity()
+            rows=win.channel_rows();self.assertTrue(all(r[3]=="g" and float(r[7])==0.1 for r in rows),rows[0])
+            self.assertIn("160 channels",win.note.text())
+        finally:win.close()
+
     def test_filter_dialog_and_layout(self):
         win,server,t,wait=self.dashboard()
         try:
@@ -118,6 +179,8 @@ class TestFilterDashboard(unittest.TestCase):
             with tempfile.TemporaryDirectory() as tmp:
                 path=pathlib.Path(tmp)/"layout.json";win.menus.write_layout(path)
                 win.set_filter(Spec("Off"));win.menus.read_layout(path);self.assertEqual(win.filter_spec,Spec("Band-pass",500,4000,3))
+                win.set_filter(Spec("Low-pass",800,order=2,channels=(0,2)));win.menus.write_layout(path)
+                win.set_filter(Spec("Off"));win.menus.read_layout(path);self.assertEqual(win.filter_spec,Spec("Low-pass",800,order=2,channels=(0,2)))
             d.turn_off();self.assertEqual(win.filter_spec.kind,"Off")
         finally:win.close();server.stop();t.join(5)
 

@@ -68,7 +68,7 @@ class DesktopMenus:
             except OSError as e:self.w.note.setText(str(e))
     def layout(self):
         w=self.w
-        return {"version":1,"theme":w.theme.currentText(),"page":w.nav.currentIndex(),"view":w.layout_mode.currentText(),"grid":w.grid_size.currentText(),"domain":w.grid_domain.currentText(),"selected":w.selected() if w.channels else (w.saved_selection if w.saved_selection is not None else [0]),"focus":max(0,w.channel.currentIndex()),"panel":self.panel.isChecked(),"spectrum":{"low":w.range_low.value(),"high":w.range_high.value(),"db":w.db.isChecked(),"log":w.logfreq.isChecked()},"graph_units":w.graph_units.currentIndex(),"filter":{"kind":w.filter_spec.kind,"f1":w.filter_spec.f1,"f2":w.filter_spec.f2,"order":w.filter_spec.order},"graphs":w.graphs.settings}
+        return {"version":1,"theme":w.theme.currentText(),"page":w.nav.currentIndex(),"view":w.layout_mode.currentText(),"grid":w.grid_size.currentText(),"domain":w.grid_domain.currentText(),"selected":w.selected() if w.channels else (w.saved_selection if w.saved_selection is not None else [0]),"focus":max(0,w.channel.currentIndex()),"panel":self.panel.isChecked(),"spectrum":{"low":w.range_low.value(),"high":w.range_high.value(),"db":w.db.isChecked(),"log":w.logfreq.isChecked()},"graph_units":w.graph_units.currentIndex(),"filter":{"kind":w.filter_spec.kind,"f1":w.filter_spec.f1,"f2":w.filter_spec.f2,"order":w.filter_spec.order,"channels":list(w.filter_spec.channels)},"graphs":w.graphs.settings}
     def write_layout(self,path):
         p=pathlib.Path(path);f=tempfile.NamedTemporaryFile("w",encoding="utf-8",dir=p.parent,delete=False)
         try:
@@ -93,7 +93,7 @@ class DesktopMenus:
         if not isinstance(fd,dict):raise ValueError("Invalid filter")
         base=live_filter.Spec()
         try:
-            filt=live_filter.validate(live_filter.Spec(fd.get("kind","Off"),float(fd.get("f1",base.f1)),float(fd.get("f2",base.f2)),fd.get("order",base.order)))
+            filt=live_filter.validate(live_filter.Spec(fd.get("kind","Off"),float(fd.get("f1",base.f1)),float(fd.get("f2",base.f2)),fd.get("order",base.order),tuple(fd.get("channels",()))))
         except (TypeError,ValueError) as exc:raise ValueError("Invalid filter") from exc
         if not isinstance(d["graphs"],dict) or len(d["graphs"])>100:raise ValueError("Invalid graphs")
         g={k:validated(v) for k,v in d["graphs"].items() if isinstance(k,str) and len(k)<=200}

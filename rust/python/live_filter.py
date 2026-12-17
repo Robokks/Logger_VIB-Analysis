@@ -20,6 +20,7 @@ class Spec:
     f1: float = 100.0   # cutoff for low/high-pass, lower edge for band filters
     f2: float = 2000.0  # upper edge for band filters
     order: int = 4
+    channels: tuple = ()  # zero-based channel indices the filter applies to; empty = every channel
 
     def band(self):
         return self.kind in ("Band-pass", "Band-stop")
@@ -30,10 +31,20 @@ class Spec:
         edges = f"{self.f1:g}–{self.f2:g} Hz" if self.band() else f"{self.f1:g} Hz"
         return f"{_SHORT[self.kind]} {edges}"
 
+    def scope(self):
+        """Short text for the channels the filter applies to."""
+        if not self.channels:
+            return "all channels"
+        names = ", ".join(f"CH{i+1:03d}" for i in self.channels[:6])
+        return names + (f" … ({len(self.channels)} channels)" if len(self.channels) > 6 else "")
+
 
 def validate(spec, fs=None):
     if spec.kind not in KINDS:
         raise ValueError("Unknown filter type")
+    if (not isinstance(spec.channels, tuple) or len(spec.channels) > 160 or len(set(spec.channels)) != len(spec.channels)
+            or not all(type(c) is int and 0 <= c < 160 for c in spec.channels)):
+        raise ValueError("Invalid channel list")
     if spec.kind == "Off":
         return spec
     if type(spec.order) is not int or not 1 <= spec.order <= MAX_ORDER:
@@ -97,12 +108,19 @@ class FilterDialog(QtWidgets.QDialog):
         self.order.setToolTip("Butterworth order. The forward-backward filtering doubles the effective roll-off.")
         self.label1 = QtWidgets.QLabel("Cutoff")
         self.label2 = QtWidgets.QLabel("Upper edge")
+        self.scope_box = QtWidgets.QComboBox()
+        self.scope_box.addItems(("All channels", "Channels ticked in the list", "Focus channel only"))
+        self.scope_box.setToolTip("Channels ticked in the list are fixed when you press Apply. Other channels stay unfiltered.")
+        self.scope_now = QtWidgets.QLabel("")
+        self.scope_now.setWordWrap(True)
         form.addRow("Type", self.kind)
         form.addRow(self.label1, self.f1)
         form.addRow(self.label2, self.f2)
         form.addRow("Order", self.order)
+        form.addRow("Apply to", self.scope_box)
+        form.addRow("Filtering now", self.scope_now)
         layout.addLayout(form)
-        note = QtWidgets.QLabel("Applies to all channels on the live time, FFT and PSD graphs. Display only: recordings, "
+        note = QtWidgets.QLabel("Applies to the chosen channels on the live time, FFT and PSD graphs. Display only: recordings, "
                                 "RMS/Min/Max/Peak values and exports stay unfiltered. Zero-phase, so the cutoff is the "
                                 "-6 dB point. Use cutoffs well above 1 / block length.")
         note.setWordWrap(True)
@@ -128,6 +146,8 @@ class FilterDialog(QtWidgets.QDialog):
         self.f1.setValue(spec.f1)
         self.f2.setValue(spec.f2)
         self.order.setValue(spec.order)
+        self.scope_box.setCurrentIndex(0)
+        self.scope_now.setText("filter off" if spec.kind == "Off" else spec.scope())
         self.sync()
 
     def sync(self, *args):
@@ -140,10 +160,18 @@ class FilterDialog(QtWidgets.QDialog):
         self.label2.setEnabled(band)
 
     def spec(self):
-        return Spec(self.kind.currentText(), float(self.f1.value()), float(self.f2.value()), int(self.order.value()))
+        channels = ()
+        if self.scope_box.currentIndex() == 1:
+            channels = tuple(int(i) for i in self.owner.selected())
+        elif self.scope_box.currentIndex() == 2:
+            channels = (max(0, int(self.owner.channel.currentIndex())),)
+        return Spec(self.kind.currentText(), float(self.f1.value()), float(self.f2.value()), int(self.order.value()), channels)
 
     def apply(self):
         spec = self.spec()
+        if spec.kind != "Off" and self.scope_box.currentIndex() == 1 and not spec.channels:
+            self.status.setText("Tick at least one channel in the channel list first.")
+            return
         try:
             validate(spec, self.owner.source_rate())
         except ValueError as exc:

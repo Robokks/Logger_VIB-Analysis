@@ -571,7 +571,19 @@ class Dashboard(QtWidgets.QMainWindow):
         if s is not None:label=s[2]
         elif kind=="time" or not self.db.isChecked():label=self.units[i]+("²/Hz" if kind=="psd" else "")
         else:label="dB re 1 unit²/Hz" if kind=="psd" else "dB re 1 unit"
-        return label+(f" · {self.filter_spec.summary()}" if self.filter_spec.kind!="Off" else "")
+        if s is None and self.graph_units.currentIndex():label+=" (not g or m/s²: no conversion)"
+        return label+(f" · {self.filter_spec.summary()}" if self.filter_applies(i) else "")
+    def filter_applies(self,i):
+        s=self.filter_spec
+        return s.kind!="Off" and (not s.channels or i in s.channels)
+    def unit_hint(self):
+        """Tell the user when the chosen graph units cannot be applied to some displayed channels."""
+        if not self.graph_units.currentIndex():return ""
+        bad=[i for i in (self.selected() or range(len(self.units))) if self.graph_scale(i,"time") is None]
+        if not bad:return ""
+        names=", ".join(f"CH{i+1:03d}" for i in bad[:4])+(" …" if len(bad)>4 else "")
+        units=sorted({self.units[i] for i in bad if i<len(self.units)})
+        return f"Units not applied to {names}: they are in {'/'.join(units) or '?'}, not g or m/s². Channel setup → Set unit / sensitivity… (then reconnect)."
     # ---- display-only channel filter (see live_filter.py) ----
     def source_rate(self):
         return float(self.frame[0].fs) if self.frame is not None else None
@@ -581,7 +593,8 @@ class Dashboard(QtWidgets.QMainWindow):
         self.filter_dialog.load(self.filter_spec);self.filter_dialog.show();self.filter_dialog.raise_()
     def set_filter(self,spec):
         self.filter_spec=spec;self._fsos_key=None;self._gain_cache.clear();self._wave_cache.clear();self.motion.reset()
-        active=spec.kind!="Off";self.filter_btn.setText("Filter: "+spec.summary())
+        active=spec.kind!="Off";self.filter_btn.setText("Filter: "+spec.summary()+(f" ({len(spec.channels)} ch)" if active and spec.channels else ""))
+        self.filter_btn.setToolTip("Filter for the live graphs (display only). Applies to: "+(spec.scope() if active else "—"))
         font=self.filter_btn.font();font.setBold(active);self.filter_btn.setFont(font)
         if self.filter_dialog is not None and not self.filter_dialog.isHidden():self.filter_dialog.load(spec)
         self.render_live();self.render_random();self.update_cursor();self.update_psd_cursor()
@@ -600,14 +613,14 @@ class Dashboard(QtWidgets.QMainWindow):
     def view_wave(self,wave,i,fs):
         """One waveform row as displayed: filtered when a filter is active. Cached per displayed block."""
         sos=self.filter_sos(fs)
-        if sos is None:return wave[i]
+        if sos is None or not self.filter_applies(i):return wave[i]
         import live_filter
         if self._wave_cache.get("block") is not wave:self._wave_cache={"block":wave}
         if i not in self._wave_cache:self._wave_cache[i]=live_filter.apply(sos,wave[i])
         return self._wave_cache[i]
-    def filter_gain(self,hz,power=False):
-        """Magnitude response applied to a displayed spectrum, or None when no filter is active."""
-        if self.displayed is None:return None
+    def filter_gain(self,hz,power=False,channel=None):
+        """Magnitude response applied to a displayed spectrum, or None when no filter applies to that channel."""
+        if self.displayed is None or (channel is not None and not self.filter_applies(channel)):return None
         fs=float(self.displayed[0].fs);sos=self.filter_sos(fs)
         if sos is None:return None
         import live_filter
@@ -621,6 +634,8 @@ class Dashboard(QtWidgets.QMainWindow):
     def graph_units_changed(self,*args):
         self.shared_key=None;self.motion.reset()
         self.render_live();self.render_random();self.update_cursor();self.update_psd_cursor()
+        hint=self.unit_hint()
+        if hint:self.note.setText(hint)
         # Zoom levels set in the previous units are meaningless in the new ones.
         for p in [self.wave,self.spec,self.psd]+[p for p,_ in self.grid_plots]:p.enableAutoRange(axis="y")
     def reading(self,value,i,kind):
@@ -734,7 +749,7 @@ class Dashboard(QtWidgets.QMainWindow):
             if not self.cursor_manual:
                 log=self.spec.plotItem.ctrl.logXCheck.isChecked();lo,hi=self.spec.viewRange()[0];lo,hi=(10**lo,10**hi) if log else (lo,hi);mask=np.flatnonzero((hz>=lo)&(hz<=hi))
                 if len(mask):
-                    g=self.filter_gain(hz);k=mask[np.argmax(a[c,mask]*(g[mask] if g is not None else 1.))];x=hz[k];self.cursor_line.setValue(np.log10(max(x,1e-30)) if log else x)
+                    g=self.filter_gain(hz,False,c);k=mask[np.argmax(a[c,mask]*(g[mask] if g is not None else 1.))];x=hz[k];self.cursor_line.setValue(np.log10(max(x,1e-30)) if log else x)
             self.update_cursor()
         else:self.cursor_value.setText("—")
         self.smooth_live_y()
@@ -798,7 +813,7 @@ class Dashboard(QtWidgets.QMainWindow):
         if self.displayed is None or not self.psd_cursor_enabled.isChecked():return
         f,r,*_=self.displayed;c=self.random_channel.currentIndex();hz=r["frequency"]
         if r["psd"] is None or not 0<=c<f.data.shape[0]:return
-        v=r["psd"][c];g=self.filter_gain(hz,True)
+        v=r["psd"][c];g=self.filter_gain(hz,True,c)
         if g is not None:v=v*g
         log=self.psd.plotItem.ctrl.logXCheck.isChecked()
         if not self.psd_manual:
@@ -1041,10 +1056,32 @@ class Dashboard(QtWidgets.QMainWindow):
     def make_channels(self):
         l=self.page();lab=QtWidgets.QLabel("Engineering = voltage × calibration factor / sensitivity (V/unit) + offset. Enable selects captured channels; live preview includes every available source channel. Direction is metadata.");lab.setWordWrap(True);l.addWidget(lab)
         bar=QtWidgets.QHBoxLayout();self.save_channels=QtWidgets.QPushButton("Save setup");self.load_channels=QtWidgets.QPushButton("Recall / import");self.print_channels=QtWidgets.QPushButton("Print setup");self.enable_all=QtWidgets.QPushButton("Enable all");self.enable_none=QtWidgets.QPushButton("Disable all")
-        for b in (self.load_channels,self.save_channels,self.print_channels,self.enable_all,self.enable_none):bar.addWidget(b)
+        self.unit_btn=QtWidgets.QPushButton("Set unit / sensitivity…");self.unit_btn.setToolTip("Give many channels an engineering unit (g, m/s²) and sensitivity at once, so the graphs can show g, m/s² and dB")
+        self.unit_btn.clicked.connect(self.set_unit_sensitivity)
+        for b in (self.load_channels,self.save_channels,self.print_channels,self.unit_btn,self.enable_all,self.enable_none):bar.addWidget(b)
         bar.addStretch();l.addLayout(bar)
         self.config=ChannelTable(160,8);self.config.setHorizontalHeaderLabels(["Channel","Name","Direction","Unit","Calibration factor","Offset","Enable","Sensitivity (V/unit)"]);self.config.verticalHeader().hide();self.config.setAlternatingRowColors(True);self.config.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.ExtendedSelection);self.config.horizontalHeader().setSectionResizeMode(QtWidgets.QHeaderView.ResizeMode.Stretch);self.config.put(defaults());self.config.error.connect(lambda msg:self.note.setText(msg));l.addWidget(self.config,1)
         self.save_channels.clicked.connect(self.channel_export);self.load_channels.clicked.connect(self.channel_import);self.print_channels.clicked.connect(self.channel_print);self.enable_all.clicked.connect(lambda:self.enable_channels(True));self.enable_none.clicked.connect(lambda:self.enable_channels(False))
+    def set_unit_sensitivity(self):
+        """Set unit and sensitivity (mV per unit) on several channels. Engineering = volts x factor / sensitivity + offset."""
+        if self.worker and self.worker.isRunning():
+            self.note.setText("Disconnect before changing the channel setup, then connect again to apply it.");return
+        dialog=QtWidgets.QDialog(self);dialog.setWindowTitle("Set unit / sensitivity");form=QtWidgets.QFormLayout(dialog)
+        unit=QtWidgets.QComboBox();unit.addItems(("g","m/s²","V"))
+        sens=QtWidgets.QDoubleSpinBox();sens.setRange(.001,1e6);sens.setDecimals(3);sens.setValue(100.);sens.setSuffix(" mV per unit")
+        scope=QtWidgets.QComboBox();scope.addItems(("All 160 channels","Channels ticked in the Live list","Channels enabled for recording"))
+        unit.currentTextChanged.connect(lambda text:(sens.setEnabled(text!="V"),sens.setValue(1000.) if text=="V" else None))
+        form.addRow("Unit",unit);form.addRow("Sensitivity",sens);form.addRow("Apply to",scope)
+        info=QtWidgets.QLabel("Example: an accelerometer of 100 mV/g → unit g, 100 mV per unit. After this, connect again; the graphs, tables and recording then use g.");info.setWordWrap(True);form.addRow(info)
+        box=QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Ok|QtWidgets.QDialogButtonBox.StandardButton.Cancel);form.addRow(box)
+        box.accepted.connect(dialog.accept);box.rejected.connect(dialog.reject)
+        if dialog.exec()!=QtWidgets.QDialog.DialogCode.Accepted:return
+        if scope.currentIndex()==1:targets=list(self.selected())
+        elif scope.currentIndex()==2:targets=[i for i in range(160) if self.config.item(i,6).checkState()==QtCore.Qt.CheckState.Checked]
+        else:targets=list(range(160))
+        if not targets:self.note.setText("No channels to change: tick channels in the Live list first.");return
+        for i in targets:self.config.item(i,3).setText(unit.currentText());self.config.item(i,7).setText(f"{sens.value()/1000:g}")
+        self.note.setText(f"{len(targets)} channels set to {unit.currentText()} at {sens.value():g} mV per unit. Connect again to apply.")
     def enable_channels(self,enabled):
         for i in range(160):self.config.item(i,6).setCheckState(QtCore.Qt.CheckState.Checked if enabled else QtCore.Qt.CheckState.Unchecked)
     def channel_rows(self):return self.config.rows()
@@ -1173,7 +1210,7 @@ class Dashboard(QtWidgets.QMainWindow):
         c=self.channel.currentIndex();c=c if c in ids else ids[0]
         x=10**self.cursor_line.value() if self.spec.plotItem.ctrl.logXCheck.isChecked() else self.cursor_line.value()
         k=int(np.argmin(np.abs(r["frequency"]-x)));v=r["amplitude"][c,k]
-        g=self.filter_gain(r["frequency"])
+        g=self.filter_gain(r["frequency"],False,c)
         if g is not None:v=v*g[k]
         self.cursor_value.setText(f"CH{c+1:03d}  •  {r['frequency'][k]:,.2f} Hz  |  "+self.reading(v,c,"amp"))
     def update_rms_units(self,*args):

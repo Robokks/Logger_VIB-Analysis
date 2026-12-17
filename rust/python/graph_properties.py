@@ -100,7 +100,7 @@ class GraphManager(QtCore.QObject):
         y=np.asarray(y);level=False
         if channel is not None and spectrum:
             # Display-only channel filter: apply its magnitude response to the analysed spectrum.
-            g=self.owner.filter_gain(x,power)
+            g=self.owner.filter_gain(x,power,channel)
             if g is not None and len(g)==len(y):y=y*g
         if channel is not None:
             # Display-only acceleration unit conversion; the source data are never modified.
