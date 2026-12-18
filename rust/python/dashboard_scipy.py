@@ -1,6 +1,7 @@
 """Run the workstation with Python live analysis. Native offline tools still need the DLL.
 
-Options: --daq, --jki, --connect, --verify, --no-splash (also VIB_NO_SPLASH=1).
+Options: --daq, --jki, --connect, --verify, --no-splash (also VIB_NO_SPLASH=1), --reset-settings.
+The last used settings are restored at start and saved on connect and on exit.
 """
 import os
 import sys
@@ -98,25 +99,37 @@ def _run():
     app.setWindowIcon(d.app_icon())
     step("Building workspace", 0.78)
     win = Workstation(None)
-    win.setWindowTitle('Vibration DAS')
-    win.layout_mode.setCurrentText('Grid')
-    win.host.setText('127.0.0.1')
-    win.port.setValue(5501)
-    if '--daq' in sys.argv:
+    # Last used settings come back by themselves; flags below only add to them.
+    restored = win.restore_settings(load="--reset-settings" not in sys.argv)
+    if not restored:
+        win.layout_mode.setCurrentText('Grid')
+        win.host.setText('127.0.0.1')
+        win.port.setValue(5501)
+    if '--daq' in sys.argv and win.transport.currentText() != 'NI-DAQmx':
         win.transport.setCurrentText('NI-DAQmx')
         win.nav.setCurrentIndex(4)
     if '--jki' in sys.argv:
         sys.setswitchinterval(.0005)
-        win.transport.setCurrentText('JKI SGL')
-        win.jki_rate.setValue(50000)
-        win.host.setText('192.168.5.222')
-        win.saved_selection = set(range(160))
-        win.grid_size.setCurrentText('4')
-        win.setWindowTitle('Vibration DAS | JKI SGL | 192.168.5.222')
-        rows = win.channel_rows()
-        for row in rows:
-            row[3] = 'V'
-        win.config.put(rows)
+        if not restored or win.transport.currentText() != 'JKI SGL':
+            # First JKI start: JKI defaults. Saved settings are never overwritten.
+            win.transport.setCurrentText('JKI SGL')
+            win.jki_rate.setValue(50000)
+            win.host.setText('192.168.5.222')
+            win.saved_selection = set(range(160))
+            win.grid_size.setCurrentText('4')
+            rows = win.channel_rows()
+            for row in rows:
+                if row[3] == 'g' and row[7] == '1':   # untouched default row: the JKI source sends volts
+                    row[3] = 'V'
+            win.config.put(rows)
+
+    def retitle(*_):
+        kind = win.transport.currentText()
+        win.setWindowTitle('Vibration DAS' if kind == 'TCP VIB1' else
+                           f'Vibration DAS | {kind}' + ('' if kind == 'NI-DAQmx' else f' | {win.host.text()}'))
+    win.transport.currentTextChanged.connect(retitle)
+    win.host.editingFinished.connect(retitle)
+    retitle()
     step("Opening workstation", 0.92)
     if splash is not None:
         splash.finish(win)

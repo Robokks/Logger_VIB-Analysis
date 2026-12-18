@@ -79,7 +79,9 @@ class DesktopMenus:
     def read_layout(self,path):
         p=pathlib.Path(path)
         if p.stat().st_size>2_000_000:raise ValueError("Layout file too large")
-        d=json.loads(p.read_text(encoding="utf-8"));w=self.w
+        self.apply_layout(json.loads(p.read_text(encoding="utf-8")))
+    def apply_layout(self,d):
+        w=self.w
         if not isinstance(d,dict) or d.get("version")!=1:raise ValueError("Unsupported layout version")
         for k,allowed in (("theme",["Light","Dark"]),("view",["Overlay","Grid"]),("grid",["1","4","8","16"]),("domain",["Time waveform","FFT"])):
             if d.get(k) not in allowed:raise ValueError(k)

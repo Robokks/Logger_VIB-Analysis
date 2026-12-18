@@ -126,7 +126,8 @@ class Dashboard(QtWidgets.QMainWindow):
     PAGES=["Live monitor","Random / FRF","Swept sine","Transient / SRS","Acquisition setup","Channel setup","Diagnostics"]
     COLORS=["#1476b8","#da7937","#16937c","#9b60b4"]
     def __init__(self,dll=None):
-        super().__init__();from view_motion import ViewMotion;self.motion=ViewMotion(self);self.win_key=None;self.dll=dll;self.worker=None;self.frame=None;self.fault=False;self.channels=0;self.displayed=None;self.sine_history=[];self.last_sine=None;self.dark=False;self.redraw=False;self.last_render=0.;self.render_period=.2;self.plots=[];self.empty_items={};self.selection_busy=False;self.pools={};self.legends={};self.channel_lists=[];self.enlarge_buttons={};self.list_busy=False;self.grid_order=[];self.srs_extra=None;self.page_number=0;self.grid_plots=[];self.extra_curves={};self.cursor_manual=False;self.psd_manual=False;self.graphs=GraphManager(self);self.saved_selection=None
+        super().__init__();from view_motion import ViewMotion;self.motion=ViewMotion(self);self.win_key=None;self.units=["g"]*160;   # channel units until a source is connected
+        self.dll=dll;self.worker=None;self.frame=None;self.fault=False;self.channels=0;self.displayed=None;self.sine_history=[];self.last_sine=None;self.dark=False;self.redraw=False;self.last_render=0.;self.render_period=.2;self.plots=[];self.empty_items={};self.selection_busy=False;self.pools={};self.legends={};self.channel_lists=[];self.enlarge_buttons={};self.list_busy=False;self.grid_order=[];self.srs_extra=None;self.page_number=0;self.grid_plots=[];self.extra_curves={};self.cursor_manual=False;self.psd_manual=False;self.graphs=GraphManager(self);self.saved_selection=None
         self.configure_font();self.setWindowTitle("Vibration DAS");self.resize(1480,900);self.setMinimumSize(800,560);self.restore_window()
         root=QtWidgets.QWidget(objectName="root");self.setCentralWidget(root);outer=QtWidgets.QVBoxLayout(root);outer.setContentsMargins(0,0,0,0);outer.setSpacing(0)
         header=QtWidgets.QFrame(objectName="header");h=QtWidgets.QHBoxLayout(header);h.setContentsMargins(16,9,16,9);h.setSpacing(10)
@@ -1185,6 +1186,7 @@ class Dashboard(QtWidgets.QMainWindow):
                 damping,lo,hi,div,duration,lp,hp,dc,trend=settings["shock"];validate_srs(damping,lo,hi,div,lp=lp,hp=hp)
             cal=[(float(r[4])/float(r[7]),float(r[5])) for r in rows]
         except ValueError as exc:self.note.setText(str(exc));return
+        self.save_settings()
         if self.worker:self.worker.deleteLater()
         self.grid_order=[];self.names=[r[1] for r in rows];self.units=[r[3] for r in rows];self.frame=None;self.displayed=None;self.fault=False;self.sine_history=[];self.last_sine=None;self.srs_last=None;self.event_table.setRowCount(0);self.freeze.setChecked(False)
         for p,q in self.extra_curves.values():self.wave.removeItem(p);self.spec.removeItem(q)
@@ -1358,8 +1360,19 @@ class Dashboard(QtWidgets.QMainWindow):
                 writer=csv.writer(file);writer.writerow(["run_id","waveform_block_first_sample","fft_window_first_sample","channel","frequency_hz","peak_amplitude","psd","unit"])
                 for hz,a,p in zip(r["frequency"],r["amplitude"][c],r["psd"][c]):writer.writerow([f.run,f.first,r["info"].window_first,c+1,hz,a,p,self.units[c]])
         except OSError as e:self.note.setText(str(e))
+    def restore_settings(self,load=True):
+        """Start-up (launchers only): apply the last saved settings and from now on keep saving them. Returns True if any were found."""
+        self.persist_enabled=True
+        if not load:return False
+        import persist
+        found=persist.load(self)
+        if found:self.update_page_controls()
+        return found
+    def save_settings(self):
+        if getattr(self,"persist_enabled",False):
+            import persist;persist.save(self)
     def closeEvent(self,event):
-        QtCore.QSettings("Dynaspede","VibrationDAS").setValue("geometry",self.saveGeometry())
+        QtCore.QSettings("Dynaspede","VibrationDAS").setValue("geometry",self.saveGeometry());self.save_settings()
         if self.worker and self.worker.isRunning():
             self.worker.stop()
             if not self.worker.wait(7000):event.ignore();self.note.setText("Receiver stopping; close again.");return
@@ -1379,7 +1392,7 @@ def app_icon():
         pen=QtGui.QPen(QtGui.QColor("white"),max(1.2,n*.075));pen.setCapStyle(QtCore.Qt.PenCapStyle.RoundCap);pen.setJoinStyle(QtCore.Qt.PenJoinStyle.RoundJoin);q.setPen(pen);q.setBrush(QtCore.Qt.BrushStyle.NoBrush);q.drawPath(path);q.end();icon.addPixmap(pix)
     return icon
 def main():
-    p=argparse.ArgumentParser();p.add_argument("--dll");p.add_argument("--host",default="127.0.0.1");p.add_argument("--port",type=int,default=5501);p.add_argument("--no-splash",action="store_true");a=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument("--dll");p.add_argument("--host");p.add_argument("--port",type=int);p.add_argument("--no-splash",action="store_true");p.add_argument("--reset-settings",action="store_true");a=p.parse_args()
     if sys.platform=="win32":
         try:C.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Dynaspede.VibrationDAS.1")
         except Exception:pass
@@ -1388,7 +1401,9 @@ def main():
     if not a.no_splash and not os.environ.get("VIB_NO_SPLASH"):
         import splash as splash_module
         splash=splash_module.Splash();splash.show();splash.step("Building workspace",0.5)
-    win=Dashboard(a.dll);win.setWindowIcon(app.windowIcon());win.host.setText(a.host);win.port.setValue(a.port)
+    win=Dashboard(a.dll);win.setWindowIcon(app.windowIcon());win.restore_settings(load=not a.reset_settings)
+    if a.host is not None:win.host.setText(a.host)
+    if a.port is not None:win.port.setValue(a.port)
     if splash is not None:splash.step("Opening workstation",0.92);splash.finish(win)
     else:win.show()
     return app.exec()
